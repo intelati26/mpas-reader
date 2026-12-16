@@ -112,7 +112,7 @@ export default function ProductSelector({
   const filteredVariables = useMemo(() => {
     if (!searchQuery) return VARIABLE_CATEGORIES;
     const query = searchQuery.toLowerCase();
-    const filtered: typeof VARIABLE_CATEGORIES = {};
+    const filtered: Record<string, string[]> = {};
     for (const [cat, vars] of Object.entries(VARIABLE_CATEGORIES)) {
       const matches = vars.filter(v =>
         v.toLowerCase().includes(query) ||
