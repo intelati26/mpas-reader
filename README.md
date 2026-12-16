@@ -80,6 +80,10 @@ one polite client per person instead of one server standing in for everyone.
   npm run start:web        # builds, then http://localhost:8787
   ```
 
+  The `web-build` Actions artifact is an Expo static export, not a standalone
+  HTML file. Opening `dist/index.html` directly with `file://` leaves its app
+  bundle and NOAA proxy unavailable; serve it with `npm run start:web` instead.
+
   It binds to 127.0.0.1 and rejects other `Host` headers and cross-site origins,
   so nothing else on your network (or a web page you visit) can use it.
 
