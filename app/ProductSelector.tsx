@@ -109,6 +109,22 @@ export default function ProductSelector({
   const availableDates = useMemo(() => getAvailableDates(), []);
   const availableHours = useMemo(() => getAvailableHours(), []);
 
+  useEffect(() => {
+    if (!visible) return;
+    setSelectedDate(initialConfig?.date || getAvailableDates()[0]);
+    setSelectedHour(initialConfig?.hour || '00');
+    setSelectedVariable(initialConfig?.variable || 'cref');
+    setSelectedRegion(initialConfig?.region || 'conus');
+    setSearchQuery('');
+    setValidationError(null);
+  }, [
+    visible,
+    initialConfig?.date,
+    initialConfig?.hour,
+    initialConfig?.variable,
+    initialConfig?.region,
+  ]);
+
   const filteredVariables = useMemo(() => {
     if (!searchQuery) return VARIABLE_CATEGORIES;
     const query = searchQuery.toLowerCase();

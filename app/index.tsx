@@ -1,12 +1,19 @@
-import { useEffect, useState, useCallback } from 'react';
-import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, StyleSheet, Image, Dimensions } from 'react-native';
+import { useEffect, useState, useCallback, useMemo } from 'react';
+import {
+  View,
+  Text,
+  FlatList,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
+  StyleSheet,
+  ScrollView,
+  useWindowDimensions,
+} from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image as ExpoImage } from 'expo-image';
 import ProductSelector from './ProductSelector';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const ITEM_SIZE = (SCREEN_WIDTH - 48) / 2;
 
 interface MPASImage {
   id: string;
@@ -17,7 +24,6 @@ interface MPASImage {
 }
 
 const BASE_URL = 'https://rapidrefresh.noaa.gov/hrrr/MPAS/';
-
 const IMAGE_TYPES = [
   'cape_sfc',
   'cin_sfc',
@@ -41,24 +47,26 @@ const IMAGE_TYPES = [
   'wspd_10m',
   'wspd_80m',
 ];
-
 const REGIONS = ['conus', 'alaska', 'hawaii', 'prico'];
+const HOURS = Array.from({ length: 17 }, (_, index) =>
+  (index * 3).toString().padStart(2, '0')
+);
 
-function generateImageList(): MPASImage[] {
+function getToday(): string {
+  return new Date().toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+function generateImageList(date: string): MPASImage[] {
   const images: MPASImage[] = [];
-  const now = new Date();
-  const dateStr = now.toISOString().split('T')[0].replace(/-/g, '');
-  
+
   for (const region of REGIONS) {
     for (const type of IMAGE_TYPES) {
-      for (let hour = 0; hour <= 48; hour += 3) {
-        const hourStr = hour.toString().padStart(2, '0');
-        const id = `${region}_${type}_${dateStr}_${hourStr}`;
-        const url = `${BASE_URL}${region}/${type}/${dateStr}/${type}_${region}_${dateStr}_${hourStr}.png`;
+      for (const hour of HOURS) {
+        const id = `${region}_${type}_${date}_${hour}`;
         images.push({
           id,
-          url,
-          timestamp: `${dateStr} ${hourStr}:00Z`,
+          url: `${BASE_URL}${region}/${type}/${date}/${type}_${region}_${date}_${hour}.png`,
+          timestamp: `${date} ${hour}:00Z`,
           type,
           region,
         });
@@ -69,28 +77,33 @@ function generateImageList(): MPASImage[] {
 }
 
 export default function GalleryScreen() {
+  const { width } = useWindowDimensions();
   const [images, setImages] = useState<MPASImage[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedRegion, setSelectedRegion] = useState('conus');
   const [selectedType, setSelectedType] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState(getToday);
+  const [selectedHour, setSelectedHour] = useState<string | null>(null);
+  const [selectorVisible, setSelectorVisible] = useState(false);
 
   const loadImages = useCallback(async () => {
     setLoading(true);
     try {
-      const allImages = generateImageList();
-      let filtered = allImages.filter(img => img.region === selectedRegion);
-      if (selectedType) {
-        filtered = filtered.filter(img => img.type === selectedType);
-      }
-      setImages(filtered);
-    } catch (error) {
-      console.error('Failed to load images:', error);
+      const allImages = generateImageList(selectedDate);
+      setImages(
+        allImages.filter(
+          image =>
+            image.region === selectedRegion &&
+            (!selectedType || image.type === selectedType) &&
+            (!selectedHour || image.timestamp.endsWith(`${selectedHour}:00Z`))
+        )
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [selectedRegion, selectedType]);
+  }, [selectedDate, selectedHour, selectedRegion, selectedType]);
 
   useEffect(() => {
     loadImages();
@@ -101,11 +114,24 @@ export default function GalleryScreen() {
     loadImages();
   };
 
+  const columns = Math.max(1, Math.min(5, Math.floor((width - 48) / 300)));
+  const galleryWidth = Math.min(width, 1480);
+  const itemWidth = (galleryWidth - 32 - (columns - 1) * 16) / columns;
+  const dateLabel = useMemo(
+    () =>
+      new Date(
+        `${selectedDate.slice(0, 4)}-${selectedDate.slice(4, 6)}-${selectedDate.slice(6, 8)}T00:00:00`
+      ).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }),
+    [selectedDate]
+  );
+
   const renderItem = ({ item }: { item: MPASImage }) => (
     <TouchableOpacity
-      style={styles.item}
+      style={[styles.item, { width: itemWidth }]}
       onPress={() => router.push({ pathname: 'detail', params: { image: JSON.stringify(item) } })}
-      activeOpacity={0.8}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.type} forecast, ${item.timestamp}`}
     >
       <View style={styles.imageContainer}>
         <ExpoImage
@@ -115,8 +141,8 @@ export default function GalleryScreen() {
           transition={200}
         />
         <View style={styles.overlay}>
-          <Text style={styles.typeLabel}>{item.type}</Text>
-          <Text style={styles.timeLabel}>{item.timestamp}</Text>
+          <Text style={styles.typeLabel}>{item.type.replaceAll('_', ' ')}</Text>
+          <Text style={styles.timeLabel}>{item.timestamp.slice(-6)}</Text>
         </View>
       </View>
     </TouchableOpacity>
@@ -125,92 +151,100 @@ export default function GalleryScreen() {
   const renderHeader = () => (
     <View style={styles.header}>
       <LinearGradient colors={['#1a1a2e', '#16213e', '#0f3460']} style={styles.headerGradient}>
-        <View style={styles.headerContent}>
-          <Text style={styles.title}>HRRR MPAS Viewer</Text>
-          <Text style={styles.subtitle}>NOAA Rapid Refresh</Text>
+        <View style={[styles.headerContent, { maxWidth: galleryWidth }]}>
+          <View style={styles.brand}>
+            <Text style={styles.eyebrow}>NOAA RAPID REFRESH</Text>
+            <Text style={styles.title}>HRRR MPAS Viewer</Text>
+            <Text style={styles.subtitle}>Explore forecast maps by region, variable, and hour.</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.productButton}
+            onPress={() => setSelectorVisible(true)}
+            accessibilityRole="button"
+          >
+            <Text style={styles.productButtonLabel}>Choose forecast</Text>
+            <Text style={styles.productButtonValue}>
+              {selectedType ? selectedType.toUpperCase() : 'All variables'} · {dateLabel}
+            </Text>
+          </TouchableOpacity>
         </View>
-        <View style={styles.filters}>
+        <View style={[styles.filters, { maxWidth: galleryWidth }]}>
           <View style={styles.filterGroup}>
             <Text style={styles.filterLabel}>Region</Text>
             <View style={styles.filterButtons}>
               {REGIONS.map(region => (
                 <TouchableOpacity
                   key={region}
-                  style={[
-                    styles.filterButton,
-                    selectedRegion === region && styles.filterButtonActive
-                  ]}
+                  style={[styles.filterButton, selectedRegion === region && styles.filterButtonActive]}
                   onPress={() => setSelectedRegion(region)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: selectedRegion === region }}
                 >
-                  <Text style={[
-                    styles.filterButtonText,
-                    selectedRegion === region && styles.filterButtonTextActive
-                  ]}>
-                    {region.toUpperCase()}
+                  <Text style={[styles.filterButtonText, selectedRegion === region && styles.filterButtonTextActive]}>
+                    {region === 'prico' ? 'PUERTO RICO' : region.toUpperCase()}
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
           </View>
           <View style={styles.filterGroup}>
-            <Text style={styles.filterLabel}>Variable</Text>
-            <View style={styles.filterButtons}>
+            <Text style={styles.filterLabel}>Forecast hour (UTC)</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hourButtons}>
               <TouchableOpacity
-                style={[
-                  styles.filterButton,
-                  !selectedType && styles.filterButtonActive
-                ]}
-                onPress={() => setSelectedType(null)}
+                style={[styles.hourButton, selectedHour === null && styles.filterButtonActive]}
+                onPress={() => setSelectedHour(null)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: selectedHour === null }}
               >
-                <Text style={[
-                  styles.filterButtonText,
-                  !selectedType && styles.filterButtonTextActive
-                ]}>
-                  All
+                <Text style={[styles.hourButtonText, selectedHour === null && styles.filterButtonTextActive]}>
+                  ALL
                 </Text>
               </TouchableOpacity>
-              {IMAGE_TYPES.slice(0, 8).map(type => (
+              {HOURS.map(hour => (
                 <TouchableOpacity
-                  key={type}
-                  style={[
-                    styles.filterButton,
-                    selectedType === type && styles.filterButtonActive
-                  ]}
-                  onPress={() => setSelectedType(type)}
+                  key={hour}
+                  style={[styles.hourButton, selectedHour === hour && styles.filterButtonActive]}
+                  onPress={() => setSelectedHour(hour)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: selectedHour === hour }}
                 >
-                  <Text style={[
-                    styles.filterButtonText,
-                    selectedType === type && styles.filterButtonTextActive
-                  ]}>
-                    {type}
+                  <Text style={[styles.hourButtonText, selectedHour === hour && styles.filterButtonTextActive]}>
+                    F{hour}
                   </Text>
                 </TouchableOpacity>
               ))}
-            </View>
+            </ScrollView>
           </View>
         </View>
       </LinearGradient>
     </View>
   );
 
-  if (loading && images.length === 0) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#00d4ff" />
-        <Text style={styles.loadingText}>Loading MPAS data...</Text>
-      </View>
-    );
-  }
-
   return (
     <View style={styles.container}>
-      {renderHeader()}
       <FlatList
+        key={columns}
         data={images}
         renderItem={renderItem}
         keyExtractor={item => item.id}
-        numColumns={2}
-        contentContainerStyle={styles.listContent}
+        numColumns={columns}
+        columnWrapperStyle={columns > 1 ? styles.column : undefined}
+        contentContainerStyle={[styles.listContent, { maxWidth: galleryWidth }]}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={
+          loading ? null : (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyTitle}>No forecasts to show</Text>
+              <Text style={styles.emptyText}>Try another region, variable, or forecast hour.</Text>
+            </View>
+          )
+        }
+        ListFooterComponent={loading ? (
+          <View style={styles.loadingState}>
+            <ActivityIndicator size="small" color="#00d4ff" />
+            <Text style={styles.loadingText}>Updating forecasts...</Text>
+          </View>
+        ) : null}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -219,8 +253,28 @@ export default function GalleryScreen() {
             progressBackgroundColor="#1a1a2e"
           />
         }
-        ListHeaderComponent={() => <View style={styles.listHeader} />}
-        ListFooterComponent={() => <View style={styles.listFooter} />}
+      />
+      {loading && images.length === 0 && (
+        <View style={styles.initialLoading}>
+          <ActivityIndicator size="large" color="#00d4ff" />
+          <Text style={styles.loadingText}>Loading MPAS data...</Text>
+        </View>
+      )}
+      <ProductSelector
+        visible={selectorVisible}
+        onClose={() => setSelectorVisible(false)}
+        initialConfig={{
+          date: selectedDate,
+          hour: selectedHour || '00',
+          variable: selectedType || 'cref',
+          region: selectedRegion,
+        }}
+        onSelect={config => {
+          setSelectedDate(config.date);
+          setSelectedHour(config.hour);
+          setSelectedType(config.variable);
+          setSelectedRegion(config.region);
+        }}
       />
     </View>
   );
@@ -229,52 +283,80 @@ export default function GalleryScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1a2e',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    marginTop: 16,
-    color: '#00d4ff',
-    fontSize: 16,
+    backgroundColor: '#0a192f',
   },
   header: {
     paddingBottom: 16,
   },
   headerGradient: {
-    paddingTop: 60,
+    paddingTop: 32,
     paddingHorizontal: 16,
     paddingBottom: 24,
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
   headerContent: {
+    width: '100%',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 20,
+    flexWrap: 'wrap',
+    gap: 20,
+    marginBottom: 24,
+  },
+  brand: {
+    flex: 1,
+    minWidth: 250,
+  },
+  eyebrow: {
+    fontSize: 11,
+    color: '#00d4ff',
+    letterSpacing: 2,
+    fontWeight: '700',
+    marginBottom: 6,
   },
   title: {
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: '700',
     color: '#fff',
-    letterSpacing: 1,
   },
   subtitle: {
     fontSize: 14,
+    color: '#aab6d3',
+    marginTop: 5,
+  },
+  productButton: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#112240',
+    borderWidth: 1,
+    borderColor: '#315075',
+    minWidth: 220,
+  },
+  productButtonLabel: {
     color: '#00d4ff',
-    marginTop: 4,
-    letterSpacing: 2,
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+  },
+  productButtonValue: {
+    color: '#fff',
+    marginTop: 5,
+    fontSize: 13,
   },
   filters: {
-    gap: 16,
+    width: '100%',
+    alignSelf: 'center',
+    gap: 18,
   },
   filterGroup: {
     gap: 8,
   },
   filterLabel: {
-    fontSize: 12,
+    fontSize: 11,
     color: '#8892b0',
     textTransform: 'uppercase',
     letterSpacing: 1,
@@ -286,7 +368,7 @@ const styles = StyleSheet.create({
   },
   filterButton: {
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#233554',
@@ -298,32 +380,51 @@ const styles = StyleSheet.create({
   },
   filterButtonText: {
     fontSize: 11,
-    color: '#8892b0',
+    color: '#aab6d3',
     fontWeight: '600',
   },
   filterButtonTextActive: {
     color: '#0a192f',
   },
+  hourButtons: {
+    gap: 8,
+    paddingRight: 8,
+  },
+  hourButton: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#233554',
+    backgroundColor: '#112240',
+  },
+  hourButtonText: {
+    fontSize: 11,
+    color: '#aab6d3',
+    fontWeight: '600',
+    fontFamily: 'monospace',
+  },
   listContent: {
-    padding: 16,
-    paddingBottom: 100,
+    width: '100%',
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 32,
   },
-  listHeader: {
-    height: 8,
-  },
-  listFooter: {
-    height: 8,
+  column: {
+    gap: 16,
   },
   item: {
-    width: ITEM_SIZE,
     marginBottom: 16,
   },
   imageContainer: {
     borderRadius: 12,
     overflow: 'hidden',
     backgroundColor: '#112240',
-    aspectRatio: 1,
+    aspectRatio: 1.15,
     position: 'relative',
+    borderWidth: 1,
+    borderColor: '#233554',
   },
   thumbnail: {
     width: '100%',
@@ -334,19 +435,56 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    padding: 8,
+    padding: 10,
     backgroundColor: 'rgba(10, 25, 47, 0.9)',
   },
   typeLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     color: '#00d4ff',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
   timeLabel: {
-    fontSize: 10,
-    color: '#8892b0',
-    marginTop: 2,
+    fontSize: 11,
+    color: '#aab6d3',
+    marginTop: 3,
+  },
+  initialLoading: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#0a192f',
+    gap: 12,
+  },
+  loadingState: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    padding: 20,
+  },
+  loadingText: {
+    color: '#00d4ff',
+    fontSize: 14,
+  },
+  emptyState: {
+    padding: 40,
+    alignItems: 'center',
+    backgroundColor: '#112240',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#233554',
+  },
+  emptyTitle: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  emptyText: {
+    color: '#aab6d3',
+    fontSize: 14,
+    textAlign: 'center',
+    marginTop: 8,
   },
 });
