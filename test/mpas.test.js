@@ -86,6 +86,20 @@ test('uses NOAA dewpoint filename and level tokens', () => {
   );
 });
 
+test('uses the NOAA surface CAPE filename token', () => {
+  assert.equal(
+    getImageUrl({
+      model: 'mpas_physics_dev2_jet',
+      region: 'NC',
+      variable: 'cape_sfc',
+      date: '20261216',
+      cycle: '06',
+      hour: '00',
+    }),
+    'https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/mpas_physics_dev2_jet/2026121606/NC/cape_NC_sfc_f000.png'
+  );
+});
+
 test('offers both MPAS jet model variants', () => {
   assert.deepEqual(MODELS.map(model => model.id), [
     'mpas_physics_dev2_jet',

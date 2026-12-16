@@ -56,7 +56,7 @@ export const VARIABLE_GROUPS = [
   {
     label: 'Storms',
     variables: [
-      { id: 'cape_sfc', label: 'Surface CAPE' },
+      { id: 'cape_sfc', label: 'Surface CAPE', file: 'cape' },
       { id: 'cin_sfc', label: 'Surface CIN' },
       { id: 'lcl_sfc', label: 'Surface LCL' },
       { id: 'lfc_sfc', label: 'Surface LFC' },
