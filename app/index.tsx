@@ -4,11 +4,14 @@ import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image as ExpoImage } from 'expo-image';
 import {
+  DEFAULT_DOMAIN,
   DEFAULT_MODEL,
+  DOMAINS,
   fetchCatalog,
   fetchModels,
   formatRun,
   imageUrl,
+  probeHours,
   type MPASCatalog,
   type MPASModel,
 } from '../lib/mpas';
@@ -27,8 +30,11 @@ interface MPASImage {
 export default function GalleryScreen() {
   const [models, setModels] = useState<MPASModel[]>([]);
   const [model, setModel] = useState(DEFAULT_MODEL);
+  const [domain, setDomain] = useState(DEFAULT_DOMAIN);
   const [catalog, setCatalog] = useState<MPASCatalog | null>(null);
   const [plotName, setPlotName] = useState<string | null>(null);
+  const [hours, setHours] = useState<number[]>([]);
+  const [probing, setProbing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,12 +43,12 @@ export default function GalleryScreen() {
     fetchModels().then(setModels).catch(() => {});
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false, signal?: AbortSignal) => {
     setError(null);
     try {
-      const c = await fetchCatalog(model);
+      const c = await fetchCatalog(model, domain, { force, signal });
       setCatalog(c);
-      setPlotName(prev => (prev && c.plots.some(p => p.name === prev) ? prev : c.plots[0]?.name ?? null));
+      setPlotName(prev => (prev && c.plots.some(p => p.name === prev) ? prev : (c.plots.find(p => p.name.startsWith('cref')) ?? c.plots[0])?.name ?? null));
     } catch (e) {
       setCatalog(null);
       setError(e instanceof Error ? e.message : 'Failed to load MPAS data');
@@ -50,30 +56,56 @@ export default function GalleryScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [model]);
+  }, [model, domain]);
 
   useEffect(() => {
     setLoading(true);
-    load();
+    const ctl = new AbortController();
+    const timer = setTimeout(() => load(false, ctl.signal), 400); // debounce chip taps
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
   }, [load]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    load();
+    load(true);
   };
 
   const plot = catalog?.plots.find(p => p.name === plotName) ?? null;
 
+  // Check which images really exist, one by one. Debounced so quickly tapping
+  // through chips doesn't queue requests; leaving a plot cancels what's left.
+  useEffect(() => {
+    setHours([]);
+    if (!catalog || !plot) {
+      setProbing(false);
+      return;
+    }
+    setProbing(true);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => {
+      probeHours(catalog, plot, h => setHours(prev => [...prev, h].sort((a, b) => a - b)), ctl.signal).finally(() => {
+        if (!ctl.signal.aborted) setProbing(false);
+      });
+    }, 600);
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
+  }, [catalog, plot]);
+
   const images = useMemo<MPASImage[]>(() => {
     if (!catalog || !plot) return [];
-    return plot.hours.map(hour => ({
+    return hours.map(hour => ({
       id: `${catalog.model}_${catalog.run}_${plot.name}_${hour}`,
-      url: imageUrl(catalog.model, catalog.run, plot.name, hour),
+      url: imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, hour),
       timestamp: `${formatRun(catalog.run)} +${hour.toString().padStart(2, '0')}h`,
       type: plot.label,
       region: catalog.model,
     }));
-  }, [catalog, plot]);
+  }, [catalog, plot, hours]);
 
   const renderItem = ({ item }: { item: MPASImage }) => (
     <TouchableOpacity
@@ -114,6 +146,12 @@ export default function GalleryScreen() {
             </ScrollView>
           </View>
           <View style={styles.filterGroup}>
+            <Text style={styles.filterLabel}>Domain</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterButtons}>
+              {DOMAINS.map(d => chip(d.id, d.label, domain === d.id, () => setDomain(d.id)))}
+            </ScrollView>
+          </View>
+          <View style={styles.filterGroup}>
             <Text style={styles.filterLabel}>Variable</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterButtons}>
               {catalog?.plots.map(p => chip(p.name, p.label, plotName === p.name, () => setPlotName(p.name)))}
@@ -146,9 +184,24 @@ export default function GalleryScreen() {
         renderItem={renderItem}
         keyExtractor={item => item.id}
         numColumns={2}
+        initialNumToRender={4}
+        maxToRenderPerBatch={2}
+        windowSize={3}
+        updateCellsBatchingPeriod={400}
         contentContainerStyle={styles.listContent}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#00d4ff']} progressBackgroundColor="#1a1a2e" />
+        }
+        ListEmptyComponent={
+          !error && catalog ? (
+            probing ? (
+              <ActivityIndicator style={styles.listHeader} color="#00d4ff" />
+            ) : (
+              <Text style={styles.loadingText}>
+                NOAA hasn't published any images for this variable yet. Try another variable, domain or model.
+              </Text>
+            )
+          ) : null
         }
         ListHeaderComponent={() => <View style={styles.listHeader} />}
         ListFooterComponent={() => <View style={styles.listFooter} />}
