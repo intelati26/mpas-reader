@@ -156,7 +156,17 @@ function cached<T>(key: string, ttl: number, minAge: number, load: () => Promise
 }
 
 async function getText(url: string, signal?: AbortSignal): Promise<string> {
-  const res = await politeFetch(url, {}, signal);
+  let res: Response;
+  try {
+    res = await politeFetch(url, {}, signal);
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new Error(
+      Platform.OS === 'web'
+        ? 'Cannot reach the local server. Run `npm run start:web` on this machine'
+        : 'Network error talking to NOAA'
+    );
+  }
   if (!res.ok) throw new Error(`NOAA returned HTTP ${res.status}`);
   return res.text();
 }

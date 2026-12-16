@@ -8,7 +8,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "build:web": "expo export -p web",
-    "serve:web": "node server/serve.js"
+    "serve:web": "node server/serve.js",
+    "start:web": "expo export -p web && node server/serve.js"
   },
   "dependencies": {
     "expo": "~51.0.0",

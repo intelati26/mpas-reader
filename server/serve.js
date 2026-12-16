@@ -1,12 +1,20 @@
 // Serves the Expo web export (dist/) and proxies /noaa/* to NOAA, which sends
 // no CORS headers. Node built-ins only.
-//   npm run build:web && npm run serve:web   -> http://localhost:8787
+//   npm run start:web   -> http://localhost:8787
+//
+// SELF-SERVE ONLY: each person runs this on their own machine so NOAA sees one
+// polite client per user. It binds to 127.0.0.1 and refuses other Host headers
+// and cross-site origins. Hosting one copy for many people would funnel them all
+// through a single IP, which is exactly what this project avoids.
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 8787;
+const HOST = process.env.HOST || '127.0.0.1';
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 const DIST = path.join(__dirname, '..', 'dist');
 const UPSTREAM = 'rapidrefresh.noaa.gov';
 const PREFIX = '/noaa/';
@@ -105,8 +113,9 @@ async function proxy(req, res) {
     'content-type': e.headers['content-type'] || 'application/octet-stream',
     'content-length': e.body.length || e.headers['content-length'] || 0,
     'cache-control': 'public, max-age=60',
-    'access-control-allow-origin': '*',
   };
+  // Only the user's own local pages (e.g. the Expo dev server) may read this.
+  if (LOCAL_ORIGIN.test(req.headers.origin || '')) headers['access-control-allow-origin'] = req.headers.origin;
   if (e.headers['retry-after']) headers['retry-after'] = e.headers['retry-after'];
   res.writeHead(e.status, headers);
   res.end(req.method === 'HEAD' ? undefined : e.body);
@@ -129,5 +138,17 @@ function serveStatic(req, res) {
 }
 
 http
-  .createServer((req, res) => (req.url.startsWith(PREFIX) ? proxy(req, res) : serveStatic(req, res)))
-  .listen(PORT, () => console.log(`MPAS Reader on http://localhost:${PORT}`));
+  .createServer((req, res) => {
+    // Blocks DNS-rebinding and anyone else reaching this machine's proxy.
+    if (!LOCAL_HOST.test(req.headers.host || '')) {
+      res.writeHead(421);
+      return res.end('local use only');
+    }
+    return req.url.startsWith(PREFIX) ? proxy(req, res) : serveStatic(req, res);
+  })
+  .listen(PORT, HOST, () => {
+    console.log(`MPAS Reader on http://localhost:${PORT}${LOCAL_HOST.test(HOST) ? ' (local only)' : ''}`);
+    if (!LOCAL_HOST.test(HOST)) {
+      console.warn('WARNING: HOST is not loopback. Everyone using this server shares one IP towards NOAA.');
+    }
+  });

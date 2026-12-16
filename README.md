@@ -54,15 +54,26 @@ web proxy): one request at a time, >= 750 ms apart, results cached (catalogs
 pending work cancelled when you navigate away. Pull-to-refresh can re-fetch at
 most once a minute.
 
-## Web
+## Self-serve: one IP per user
 
-NOAA sends no CORS headers, so the web build talks to a tiny proxy that also
-serves the app:
+There is no shared backend. Every user runs the app themselves, so NOAA sees
+one polite client per person instead of one server standing in for everyone.
 
-```bash
-npm run build:web
-npm run serve:web        # http://localhost:8787
-```
+- **iOS / Android:** the app talks to NOAA directly from the device.
+- **Web:** NOAA sends no CORS headers, so run the bundled server on your own
+  machine; it serves the app and relays your requests, and it is your IP that
+  NOAA sees:
 
-For `npm run web` (Expo dev server), run `npm run serve:web` too and start with
-`EXPO_PUBLIC_MPAS_BASE=http://localhost:8787/noaa/ npm run web`.
+  ```bash
+  npm run start:web        # builds, then http://localhost:8787
+  ```
+
+  It binds to 127.0.0.1 and rejects other `Host` headers and cross-site origins,
+  so nothing else on your network (or a web page you visit) can use it.
+
+  Please don't host one copy for many people: that funnels everyone through a
+  single IP, which defeats the point (and the server prints a warning if you
+  bind it to a non-loopback `HOST`).
+
+For `npm run web` (Expo dev server), keep `npm run start:web` running and start
+with `EXPO_PUBLIC_MPAS_BASE=http://localhost:8787/noaa/ npm run web`.
