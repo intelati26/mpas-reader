@@ -1,32 +1,45 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ALL_VARIABLES, HOURS, REGIONS, getImageUrl, getTodayUtc } from './mpas.js';
+import {
+  ALL_VARIABLES,
+  CYCLE_HOURS,
+  HOURS,
+  MODELS,
+  REGIONS,
+  getImageUrl,
+  getTodayUtc,
+} from './mpas.js';
 import ProductPicker from './ProductPicker.jsx';
 
-function getDateLabel(date) {
-  const [year, month, day] = [date.slice(0, 4), date.slice(4, 6), date.slice(6, 8)];
-  return new Date(Number(year), Number(month) - 1, Number(day)).toLocaleDateString(undefined, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+function getValidTimeLabel(date, cycle, hour) {
+  const validTime = new Date(Date.UTC(
+    Number(date.slice(0, 4)),
+    Number(date.slice(4, 6)) - 1,
+    Number(date.slice(6, 8)),
+    Number(cycle) + Number(hour)
+  ));
+  const timestamp = validTime.toISOString();
+  return `${timestamp.slice(0, 10).replace(/-/g, '')} ${timestamp.slice(11, 16)}Z`;
 }
 
-function buildForecasts({ date, region, variable, hour }) {
+function buildForecasts({ model, date, cycle, region, variable, hour }) {
   const hours = hour === 'all' ? HOURS : [hour];
   return hours.map(forecastHour => ({
-    id: `${region}_${variable}_${date}_${forecastHour}`,
+    id: `${model}_${region}_${variable}_${date}${cycle}_${forecastHour}`,
+    model,
     region,
     variable,
     date,
+    cycle,
     hour: forecastHour,
-    url: getImageUrl({ region, variable, date, hour: forecastHour }),
+    url: getImageUrl({ model, region, variable, date, cycle, hour: forecastHour }),
   }));
 }
 
 export default function App() {
   const [date, setDate] = useState(getTodayUtc);
-  const [region, setRegion] = useState('conus');
+  const [model, setModel] = useState(MODELS[0].id);
+  const [cycle, setCycle] = useState('06');
+  const [region, setRegion] = useState(REGIONS[0].id);
   const [variable, setVariable] = useState('cref');
   const [hour, setHour] = useState('all');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -37,9 +50,10 @@ export default function App() {
 
   const today = getTodayUtc();
   const forecasts = useMemo(
-    () => buildForecasts({ date, region, variable, hour }),
-    [date, region, variable, hour]
+    () => buildForecasts({ model, date, cycle, region, variable, hour }),
+    [model, date, cycle, region, variable, hour]
   );
+  const modelLabel = MODELS.find(item => item.id === model)?.label ?? model;
   const regionLabel = REGIONS.find(item => item.id === region)?.label ?? region;
   const variableLabel = ALL_VARIABLES.find(item => item.id === variable)?.label ?? variable;
   const selectedIndex = selectedImage ? forecasts.findIndex(item => item.id === selectedImage.id) : -1;
@@ -112,10 +126,17 @@ export default function App() {
               <p className="eyebrow">FORECAST SELECTION</p>
               <h2>{regionLabel} <span>/</span> {variableLabel}</h2>
             </div>
-            <p className="forecast-date">{getDateLabel(date)}</p>
+            <p className="forecast-date">Cycle {date} {cycle}Z</p>
           </div>
 
           <div className="filters">
+            <label className="control">
+              <span>Model</span>
+              <select value={model} onChange={event => setModel(event.target.value)}>
+                {MODELS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+            </label>
+
             <label className="control">
               <span>Region</span>
               <select value={region} onChange={event => setRegion(event.target.value)}>
@@ -133,13 +154,20 @@ export default function App() {
             </div>
 
             <label className="control">
-              <span>Forecast date (UTC)</span>
+              <span>Cycle date (UTC)</span>
               <input
                 type="date"
                 max={`${today.slice(0, 4)}-${today.slice(4, 6)}-${today.slice(6, 8)}`}
                 value={`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}`}
                 onChange={event => updateDate(event.target.value)}
               />
+            </label>
+
+            <label className="control">
+              <span>Cycle hour (UTC)</span>
+              <select value={cycle} onChange={event => setCycle(event.target.value)}>
+                {CYCLE_HOURS.map(item => <option key={item} value={item}>{item}:00Z</option>)}
+              </select>
             </label>
 
             <label className="control">
@@ -154,7 +182,7 @@ export default function App() {
 
         <div className="results-heading" aria-live="polite">
           <span>{forecasts.length} {forecasts.length === 1 ? 'image' : 'images'}</span>
-          <span>Forecast cycle {date} · valid {hour === 'all' ? 'F00–F48' : `F${hour}`}</span>
+          <span>{modelLabel} · cycle {date}{cycle}Z · valid {hour === 'all' ? 'F00–F48' : `F${hour}`}</span>
         </div>
 
         <section className="forecast-grid" aria-label="Forecast images">
@@ -184,7 +212,7 @@ export default function App() {
                 </div>
                 <span className="card-caption">
                   <span>{variableLabel}</span>
-                  <span>{regionLabel} · {date} {item.hour}:00Z</span>
+                  <span>{regionLabel} · {getValidTimeLabel(date, cycle, item.hour)}</span>
                 </span>
               </button>
           ))}
@@ -205,7 +233,7 @@ export default function App() {
               <div>
                 <p className="eyebrow">FORECAST DETAIL</p>
                 <h2>{variableLabel} · F{selectedImage.hour}</h2>
-                <p>{regionLabel} · {selectedImage.date} {selectedImage.hour}:00Z</p>
+                <p>{modelLabel} · cycle {selectedImage.date}{selectedImage.cycle}Z · valid {getValidTimeLabel(selectedImage.date, selectedImage.cycle, selectedImage.hour)}</p>
               </div>
               <button className="icon-button" type="button" onClick={() => setSelectedImage(null)} aria-label="Close image detail">×</button>
             </div>

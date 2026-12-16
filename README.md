@@ -36,10 +36,16 @@ The GitHub Actions **Build** workflow publishes both `web-build` (the standalone
 Images are loaded directly from [NOAA HRRR MPAS](https://rapidrefresh.noaa.gov/hrrr/MPAS/) using:
 
 ```text
-https://rapidrefresh.noaa.gov/hrrr/MPAS/{region}/{variable}/{date}/{variable}_{region}_{date}_{hour}.png
+https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/{model}/{YYYYMMDDHH}/{region}/{variable}_{region}_sfc_f{HHH}.png
 ```
 
-- Regions: CONUS, Alaska, Hawaii, Puerto Rico
-- Variables: 21 products, grouped by weather type
-- Forecast hours: 00–48 in three-hour increments
-- Dates: UTC forecast cycle (`YYYYMMDD`)
+- Models: `mpas_physics_dev2_jet`, `mpas_physics_dev1_jet`
+- Regions: Full, NW, NC, NE, SW, SC, SE, and East CO (encoded as `East_CO` in image URLs)
+- Model cycle: selected UTC date and cycle hour (`YYYYMMDDHH`)
+- Forecast leads: F00–F48 in three-hour increments, zero-padded to three digits in the filename
+
+For example, the F18 composite-reflectivity image for the 06Z cycle is:
+
+```text
+https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/mpas_physics_dev2_jet/2026121606/NC/cref_NC_sfc_f018.png
+```

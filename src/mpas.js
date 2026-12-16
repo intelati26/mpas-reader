@@ -1,8 +1,19 @@
+export const MODELS = [
+  { id: 'mpas_physics_dev2_jet', label: 'MPAS Physics dev2 Jet' },
+  { id: 'mpas_physics_dev1_jet', label: 'MPAS Physics dev1 Jet' },
+];
+
+export const CYCLE_HOURS = ['00', '06', '12', '18'];
+
 export const REGIONS = [
-  { id: 'conus', label: 'CONUS' },
-  { id: 'alaska', label: 'Alaska' },
-  { id: 'hawaii', label: 'Hawaii' },
-  { id: 'prico', label: 'Puerto Rico' },
+  { id: 'Full', label: 'Full' },
+  { id: 'NW', label: 'NW' },
+  { id: 'NC', label: 'NC' },
+  { id: 'NE', label: 'NE' },
+  { id: 'SW', label: 'SW' },
+  { id: 'SC', label: 'SC' },
+  { id: 'SE', label: 'SE' },
+  { id: 'East_CO', label: 'East CO' },
 ];
 
 export const VARIABLE_GROUPS = [
@@ -58,8 +69,10 @@ export const HOURS = Array.from({ length: 17 }, (_, index) =>
 
 export const ALL_VARIABLES = VARIABLE_GROUPS.flatMap(group => group.variables);
 
-export function getImageUrl({ region, variable, date, hour }) {
-  return `https://rapidrefresh.noaa.gov/hrrr/MPAS/${region}/${variable}/${date}/${variable}_${region}_${date}_${hour}.png`;
+export function getImageUrl({ model, region, variable, date, cycle, hour }) {
+  const runtime = `${date}${cycle}`;
+  const forecastHour = String(Number(hour)).padStart(3, '0');
+  return `https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/${model}/${runtime}/${region}/${variable}_${region}_sfc_f${forecastHour}.png`;
 }
 
 export function getTodayUtc() {
