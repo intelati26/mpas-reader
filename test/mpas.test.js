@@ -37,10 +37,25 @@ test('builds the East CO 1 km reflectivity URL using its published path tokens',
     'https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/mpas_physics_dev2_jet/2026121606/EastCO/1ref_EastCO_1000m_f020.png'
   );
   assert.equal(isVariableAvailableForRegion('1ref', 'East_CO'), true);
-  assert.equal(isVariableAvailableForRegion('1ref', 'NC'), false);
+  assert.equal(isVariableAvailableForRegion('1ref', 'NW'), false);
   assert.ok(getVariableGroupsForRegion('East_CO').some(group =>
     group.variables.some(product => product.id === '1ref')
   ));
+});
+
+test('builds and offers the 1 km reflectivity URL for NC', () => {
+  assert.equal(
+    getImageUrl({
+      model: 'mpas_physics_dev1_jet',
+      region: 'NC',
+      variable: '1ref',
+      date: '20261216',
+      cycle: '06',
+      hour: '18',
+    }),
+    'https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/mpas_physics_dev1_jet/2026121606/NC/1ref_NC_1000m_f018.png'
+  );
+  assert.equal(isVariableAvailableForRegion('1ref', 'NC'), true);
 });
 
 test('offers both MPAS jet model variants', () => {

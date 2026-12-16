@@ -21,7 +21,7 @@ export const VARIABLE_GROUPS = [
     label: 'Radar (simulated)',
     variables: [
       { id: 'cref', label: 'Composite reflectivity' },
-      { id: '1ref', label: '1 km reflectivity', level: '1000m', regions: ['East_CO'] },
+      { id: '1ref', label: '1 km reflectivity', level: '1000m', regions: ['NC', 'East_CO'] },
     ],
   },
   {

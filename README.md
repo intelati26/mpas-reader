@@ -43,7 +43,7 @@ https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/{model}/{YYYYMMDDHH}/{region}/{v
 - Regions: Full, NW, NC, NE, SW, SC, SE, and East CO (image path code `EastCO`)
 - Model cycle: selected UTC date and cycle hour (`YYYYMMDDHH`)
 - Forecast leads: F00–F48 in one-hour increments, zero-padded to three digits in the filename
-- East CO also offers 1 km reflectivity (`1ref`, level `1000m`)
+- NC and East CO offer 1 km reflectivity (`1ref`, level `1000m`)
 
 For example, the F18 composite-reflectivity image for the 06Z cycle is:
 
