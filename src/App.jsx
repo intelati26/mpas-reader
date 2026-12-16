@@ -9,6 +9,7 @@ import {
   getTodayUtc,
   isVariableAvailableForRegion,
 } from './mpas.js';
+import ForecastTimeline from './ForecastTimeline.jsx';
 import ProductPicker from './ProductPicker.jsx';
 
 function getValidTimeLabel(date, cycle, hour) {
@@ -23,8 +24,7 @@ function getValidTimeLabel(date, cycle, hour) {
 }
 
 function buildForecasts({ model, date, cycle, region, variable, hour }) {
-  const hours = hour === 'all' ? HOURS : [hour];
-  return hours.map(forecastHour => ({
+  return HOURS.map(forecastHour => ({
     id: `${model}_${region}_${variable}_${date}${cycle}_${forecastHour}`,
     model,
     region,
@@ -42,7 +42,7 @@ export default function App() {
   const [cycle, setCycle] = useState('06');
   const [region, setRegion] = useState(REGIONS[0].id);
   const [variable, setVariable] = useState('cref');
-  const [hour, setHour] = useState('all');
+  const [hour, setHour] = useState('00');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [selectedImage, setSelectedImage] = useState(null);
   const [failedImages, setFailedImages] = useState(() => new Set());
@@ -58,6 +58,7 @@ export default function App() {
   const regionLabel = REGIONS.find(item => item.id === region)?.label ?? region;
   const variableLabel = ALL_VARIABLES.find(item => item.id === variable)?.label ?? variable;
   const selectedIndex = selectedImage ? forecasts.findIndex(item => item.id === selectedImage.id) : -1;
+  const visibleForecasts = forecasts.filter(item => item.hour === hour);
 
   useEffect(() => {
     try {
@@ -176,23 +177,22 @@ export default function App() {
               </select>
             </label>
 
-            <label className="control">
-              <span>Forecast hour</span>
-              <select value={hour} onChange={event => setHour(event.target.value)}>
-                <option value="all">All forecast hours</option>
-                {HOURS.map(item => <option key={item} value={item}>F{item}</option>)}
-              </select>
-            </label>
           </div>
         </div>
 
         <div className="results-heading" aria-live="polite">
-          <span>{forecasts.length} {forecasts.length === 1 ? 'image' : 'images'}</span>
-          <span>{modelLabel} · cycle {date}{cycle}Z · valid {hour === 'all' ? 'F00–F48' : `F${hour}`}</span>
+          <span>{visibleForecasts.length} {visibleForecasts.length === 1 ? 'image' : 'images'}</span>
+          <span>{modelLabel} · cycle {date}{cycle}Z</span>
         </div>
 
+        <ForecastTimeline
+          hour={hour}
+          onChange={setHour}
+          getHourLabel={forecastHour => `F${forecastHour} · ${getValidTimeLabel(date, cycle, forecastHour)}`}
+        />
+
         <section className="forecast-grid" aria-label="Forecast images">
-          {forecasts.map((item, index) => (
+          {visibleForecasts.map((item, index) => (
               <button
                 className="forecast-card"
                 key={item.id}

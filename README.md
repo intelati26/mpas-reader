@@ -44,6 +44,7 @@ https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/{model}/{YYYYMMDDHH}/{region}/{v
 - Model cycle: selected UTC date and cycle hour (`YYYYMMDDHH`)
 - Forecast leads: F00–F48 in one-hour increments, zero-padded to three digits in the filename
 - NC and East CO offer 1 km reflectivity (`1ref`, level `1000m`)
+- The timeline provides a valid-time picker, hour slider, previous/next steps, and playback.
 
 For example, the F18 composite-reflectivity image for the 06Z cycle is:
 
