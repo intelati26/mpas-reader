@@ -1,9 +1,20 @@
-import { useEffect, useState, useCallback } from 'react';
-import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, StyleSheet, Image, Dimensions } from 'react-native';
+import { useEffect, useState, useCallback, useMemo } from 'react';
+import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, StyleSheet, Dimensions, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image as ExpoImage } from 'expo-image';
-import ProductSelector from './ProductSelector';
+import {
+  DEFAULT_DOMAIN,
+  DEFAULT_MODEL,
+  DOMAINS,
+  fetchCatalog,
+  fetchModels,
+  formatRun,
+  imageUrl,
+  probeHours,
+  type MPASCatalog,
+  type MPASModel,
+} from '../lib/mpas';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const ITEM_SIZE = (SCREEN_WIDTH - 48) / 2;
@@ -16,90 +27,85 @@ interface MPASImage {
   region: string;
 }
 
-const BASE_URL = 'https://rapidrefresh.noaa.gov/hrrr/MPAS/';
-
-const IMAGE_TYPES = [
-  'cape_sfc',
-  'cin_sfc',
-  'cref',
-  'dpt_2m',
-  'gust_sfc',
-  'hgt_500',
-  'hgt_700',
-  'hgt_850',
-  'lcl_sfc',
-  'lfc_sfc',
-  'pwat',
-  'rh_700',
-  'rh_850',
-  'tmp_2m',
-  'tmp_500',
-  'tmp_700',
-  'tmp_850',
-  'uh_25',
-  'uh_03',
-  'wspd_10m',
-  'wspd_80m',
-];
-
-const REGIONS = ['conus', 'alaska', 'hawaii', 'prico'];
-
-function generateImageList(): MPASImage[] {
-  const images: MPASImage[] = [];
-  const now = new Date();
-  const dateStr = now.toISOString().split('T')[0].replace(/-/g, '');
-  
-  for (const region of REGIONS) {
-    for (const type of IMAGE_TYPES) {
-      for (let hour = 0; hour <= 48; hour += 3) {
-        const hourStr = hour.toString().padStart(2, '0');
-        const id = `${region}_${type}_${dateStr}_${hourStr}`;
-        const url = `${BASE_URL}${region}/${type}/${dateStr}/${type}_${region}_${dateStr}_${hourStr}.png`;
-        images.push({
-          id,
-          url,
-          timestamp: `${dateStr} ${hourStr}:00Z`,
-          type,
-          region,
-        });
-      }
-    }
-  }
-  return images;
-}
-
 export default function GalleryScreen() {
-  const [images, setImages] = useState<MPASImage[]>([]);
+  const [models, setModels] = useState<MPASModel[]>([]);
+  const [model, setModel] = useState(DEFAULT_MODEL);
+  const [domain, setDomain] = useState(DEFAULT_DOMAIN);
+  const [catalog, setCatalog] = useState<MPASCatalog | null>(null);
+  const [plotName, setPlotName] = useState<string | null>(null);
+  const [hours, setHours] = useState<number[]>([]);
+  const [probing, setProbing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedRegion, setSelectedRegion] = useState('conus');
-  const [selectedType, setSelectedType] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const loadImages = useCallback(async () => {
-    setLoading(true);
+  useEffect(() => {
+    fetchModels().then(setModels).catch(() => {});
+  }, []);
+
+  const load = useCallback(async (force = false, signal?: AbortSignal) => {
+    setError(null);
     try {
-      const allImages = generateImageList();
-      let filtered = allImages.filter(img => img.region === selectedRegion);
-      if (selectedType) {
-        filtered = filtered.filter(img => img.type === selectedType);
-      }
-      setImages(filtered);
-    } catch (error) {
-      console.error('Failed to load images:', error);
+      const c = await fetchCatalog(model, domain, { force, signal });
+      setCatalog(c);
+      setPlotName(prev => (prev && c.plots.some(p => p.name === prev) ? prev : (c.plots.find(p => p.name.startsWith('cref')) ?? c.plots[0])?.name ?? null));
+    } catch (e) {
+      setCatalog(null);
+      setError(e instanceof Error ? e.message : 'Failed to load MPAS data');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [selectedRegion, selectedType]);
+  }, [model, domain]);
 
   useEffect(() => {
-    loadImages();
-  }, [loadImages]);
+    setLoading(true);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => load(false, ctl.signal), 400); // debounce chip taps
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
+  }, [load]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadImages();
+    load(true);
   };
+
+  const plot = catalog?.plots.find(p => p.name === plotName) ?? null;
+
+  // Check which images really exist, one by one. Debounced so quickly tapping
+  // through chips doesn't queue requests; leaving a plot cancels what's left.
+  useEffect(() => {
+    setHours([]);
+    if (!catalog || !plot) {
+      setProbing(false);
+      return;
+    }
+    setProbing(true);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => {
+      probeHours(catalog, plot, h => setHours(prev => [...prev, h].sort((a, b) => a - b)), ctl.signal).finally(() => {
+        if (!ctl.signal.aborted) setProbing(false);
+      });
+    }, 600);
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
+  }, [catalog, plot]);
+
+  const images = useMemo<MPASImage[]>(() => {
+    if (!catalog || !plot) return [];
+    return hours.map(hour => ({
+      id: `${catalog.model}_${catalog.run}_${plot.name}_${hour}`,
+      url: imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, hour),
+      timestamp: `${formatRun(catalog.run)} +${hour.toString().padStart(2, '0')}h`,
+      type: plot.label,
+      region: catalog.model,
+    }));
+  }, [catalog, plot, hours]);
 
   const renderItem = ({ item }: { item: MPASImage }) => (
     <TouchableOpacity
@@ -108,17 +114,18 @@ export default function GalleryScreen() {
       activeOpacity={0.8}
     >
       <View style={styles.imageContainer}>
-        <ExpoImage
-          source={{ uri: item.url }}
-          style={styles.thumbnail}
-          contentFit="cover"
-          transition={200}
-        />
+        <ExpoImage source={{ uri: item.url }} style={styles.thumbnail} contentFit="cover" transition={200} />
         <View style={styles.overlay}>
-          <Text style={styles.typeLabel}>{item.type}</Text>
+          <Text style={styles.typeLabel} numberOfLines={1}>{item.type}</Text>
           <Text style={styles.timeLabel}>{item.timestamp}</Text>
         </View>
       </View>
+    </TouchableOpacity>
+  );
+
+  const chip = (key: string, label: string, active: boolean, onPress: () => void) => (
+    <TouchableOpacity key={key} style={[styles.filterButton, active && styles.filterButtonActive]} onPress={onPress}>
+      <Text style={[styles.filterButtonText, active && styles.filterButtonTextActive]}>{label}</Text>
     </TouchableOpacity>
   );
 
@@ -127,73 +134,35 @@ export default function GalleryScreen() {
       <LinearGradient colors={['#1a1a2e', '#16213e', '#0f3460']} style={styles.headerGradient}>
         <View style={styles.headerContent}>
           <Text style={styles.title}>HRRR MPAS Viewer</Text>
-          <Text style={styles.subtitle}>NOAA Rapid Refresh</Text>
+          <Text style={styles.subtitle}>{catalog ? `RUN ${formatRun(catalog.run)}` : 'NOAA Rapid Refresh'}</Text>
         </View>
         <View style={styles.filters}>
           <View style={styles.filterGroup}>
-            <Text style={styles.filterLabel}>Region</Text>
-            <View style={styles.filterButtons}>
-              {REGIONS.map(region => (
-                <TouchableOpacity
-                  key={region}
-                  style={[
-                    styles.filterButton,
-                    selectedRegion === region && styles.filterButtonActive
-                  ]}
-                  onPress={() => setSelectedRegion(region)}
-                >
-                  <Text style={[
-                    styles.filterButtonText,
-                    selectedRegion === region && styles.filterButtonTextActive
-                  ]}>
-                    {region.toUpperCase()}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <Text style={styles.filterLabel}>Model</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterButtons}>
+              {(models.length ? models : [{ key: DEFAULT_MODEL, label: DEFAULT_MODEL }]).map(m =>
+                chip(m.key, m.label.replace(/\s*\(.*\)$/, ''), model === m.key, () => setModel(m.key))
+              )}
+            </ScrollView>
+          </View>
+          <View style={styles.filterGroup}>
+            <Text style={styles.filterLabel}>Domain</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterButtons}>
+              {DOMAINS.map(d => chip(d.id, d.label, domain === d.id, () => setDomain(d.id)))}
+            </ScrollView>
           </View>
           <View style={styles.filterGroup}>
             <Text style={styles.filterLabel}>Variable</Text>
-            <View style={styles.filterButtons}>
-              <TouchableOpacity
-                style={[
-                  styles.filterButton,
-                  !selectedType && styles.filterButtonActive
-                ]}
-                onPress={() => setSelectedType(null)}
-              >
-                <Text style={[
-                  styles.filterButtonText,
-                  !selectedType && styles.filterButtonTextActive
-                ]}>
-                  All
-                </Text>
-              </TouchableOpacity>
-              {IMAGE_TYPES.slice(0, 8).map(type => (
-                <TouchableOpacity
-                  key={type}
-                  style={[
-                    styles.filterButton,
-                    selectedType === type && styles.filterButtonActive
-                  ]}
-                  onPress={() => setSelectedType(type)}
-                >
-                  <Text style={[
-                    styles.filterButtonText,
-                    selectedType === type && styles.filterButtonTextActive
-                  ]}>
-                    {type}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterButtons}>
+              {catalog?.plots.map(p => chip(p.name, p.label, plotName === p.name, () => setPlotName(p.name)))}
+            </ScrollView>
           </View>
         </View>
       </LinearGradient>
     </View>
   );
 
-  if (loading && images.length === 0) {
+  if (loading && !catalog) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#00d4ff" />
@@ -205,19 +174,34 @@ export default function GalleryScreen() {
   return (
     <View style={styles.container}>
       {renderHeader()}
+      {error && (
+        <TouchableOpacity onPress={onRefresh}>
+          <Text style={styles.loadingText}>{error}. Tap to retry.</Text>
+        </TouchableOpacity>
+      )}
       <FlatList
         data={images}
         renderItem={renderItem}
         keyExtractor={item => item.id}
         numColumns={2}
+        initialNumToRender={4}
+        maxToRenderPerBatch={2}
+        windowSize={3}
+        updateCellsBatchingPeriod={400}
         contentContainerStyle={styles.listContent}
         refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            colors={['#00d4ff']}
-            progressBackgroundColor="#1a1a2e"
-          />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#00d4ff']} progressBackgroundColor="#1a1a2e" />
+        }
+        ListEmptyComponent={
+          !error && catalog ? (
+            probing ? (
+              <ActivityIndicator style={styles.listHeader} color="#00d4ff" />
+            ) : (
+              <Text style={styles.loadingText}>
+                NOAA hasn't published any images for this variable yet. Try another variable, domain or model.
+              </Text>
+            )
+          ) : null
         }
         ListHeaderComponent={() => <View style={styles.listHeader} />}
         ListFooterComponent={() => <View style={styles.listFooter} />}

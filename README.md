@@ -4,8 +4,8 @@ React Native/Expo mobile app for browsing NOAA HRRR MPAS weather model PNG image
 
 ## Features
 
-- Browse HRRR MPAS forecast images by region (CONUS, Alaska, Hawaii, Puerto Rico)
-- Filter by weather variable (CAPE, CIN, CREf, temperature, wind, humidity, etc.)
+- Browse MPAS forecast images by model, for the latest available run
+- Pick any plot the site publishes (reflectivity, CAPE, temperature, wind, etc.)
 - View full-size images with metadata
 - Pull-to-refresh for latest forecast cycle
 - Dark theme optimized for weather data visualization
@@ -33,11 +33,47 @@ app/
 ## Image URL Pattern
 
 ```
-https://rapidrefresh.noaa.gov/hrrr/MPAS/{region}/{type}/{date}/{type}_{region}_{date}_{hour}.png
+https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/{model}/{YYYYMMDDHH}/full/{plot}_f{FFF}.png
 ```
 
-- Regions: conus, alaska, hawaii, prico
-- Types: 21 weather variables (cape_sfc, cref, tmp_2m, wspd_10m, etc.)
-- Hours: 00-48 in 3-hour increments
-- Date: Current forecast cycle (YYYYMMDD)
-```
+e.g. `.../for_web/mpas_rrfsv2b_ursa/2026121604/full/cref_full_sfc_f003.png`
+
+Models, the latest run and the available plots/forecast hours are scraped from
+`Welcome.cgi?dsKey={model}&domain={domain}` (see `lib/mpas.ts`). Domains: Full,
+NW, NC, NE, SW, SC, SE, East CO, plus Central/South CA (FireWx model only).
+
+The catalog page lists plots/hours whose PNGs don't exist, so the app checks
+each image with a HEAD request and shows only the ones that are really there.
+
+## Being kind to NOAA's server
+
+Everything that touches NOAA goes through a polite queue (in the app and in the
+web proxy): one request at a time, >= 750 ms apart, results cached (catalogs
+10 min, found images 10 min, misses 3 min), identical requests de-duplicated,
+`Retry-After` / 429 / 5xx honoured with back-off, chip taps debounced, and
+pending work cancelled when you navigate away. Pull-to-refresh can re-fetch at
+most once a minute.
+
+## Self-serve: one IP per user
+
+There is no shared backend. Every user runs the app themselves, so NOAA sees
+one polite client per person instead of one server standing in for everyone.
+
+- **iOS / Android:** the app talks to NOAA directly from the device.
+- **Web:** NOAA sends no CORS headers, so run the bundled server on your own
+  machine; it serves the app and relays your requests, and it is your IP that
+  NOAA sees:
+
+  ```bash
+  npm run start:web        # builds, then http://localhost:8787
+  ```
+
+  It binds to 127.0.0.1 and rejects other `Host` headers and cross-site origins,
+  so nothing else on your network (or a web page you visit) can use it.
+
+  Please don't host one copy for many people: that funnels everyone through a
+  single IP, which defeats the point (and the server prints a warning if you
+  bind it to a non-loopback `HOST`).
+
+For `npm run web` (Expo dev server), keep `npm run start:web` running and start
+with `EXPO_PUBLIC_MPAS_BASE=http://localhost:8787/noaa/ npm run web`.
