@@ -24,7 +24,16 @@ npm install
 npm start
 ```
 
-Open the web version with `npm run web`, or start the Android app with `npm run android`.
+Open the interactive web version locally with `npm run web`; Expo serves it in your browser. The NOAA forecast images still require an internet connection.
+
+To run the exported web artifact locally, serve its files over HTTP rather than opening `index.html` directly:
+
+```bash
+npx expo export --platform web
+python3 -m http.server 8000 --directory dist
+```
+
+Then open `http://localhost:8000`.
 
 ## Build artifacts
 
@@ -33,7 +42,7 @@ The GitHub Actions **Build** workflow creates two downloadable artifacts:
 - `web-build`: static desktop/mobile web app files
 - `android-apk`: installable Android test APK (not signed for Play Store release)
 
-Download them from the workflow run's **Artifacts** section. The web build can be hosted on any static web host.
+Download them from the workflow run's **Artifacts** section. The workflow does not publish a GitHub Pages site; use `npm run web` to run the interactive page locally.
 
 ## Project Structure
 
