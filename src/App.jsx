@@ -7,6 +7,7 @@ import {
   REGIONS,
   getImageUrl,
   getTodayUtc,
+  isVariableAvailableForRegion,
 } from './mpas.js';
 import ProductPicker from './ProductPicker.jsx';
 
@@ -86,6 +87,11 @@ export default function App() {
     if (value) setDate(value.replace(/-/g, ''));
   };
 
+  const updateRegion = value => {
+    setRegion(value);
+    if (!isVariableAvailableForRegion(variable, value)) setVariable('cref');
+  };
+
   const onImageError = id => {
     setFailedImages(previous => new Set(previous).add(id));
   };
@@ -139,7 +145,7 @@ export default function App() {
 
             <label className="control">
               <span>Region</span>
-              <select value={region} onChange={event => setRegion(event.target.value)}>
+              <select value={region} onChange={event => updateRegion(event.target.value)}>
                 {REGIONS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
             </label>
@@ -264,6 +270,7 @@ export default function App() {
       )}
       <ProductPicker
         open={pickerOpen}
+        region={region}
         currentId={variable}
         favorites={favorites}
         storageError={favoriteStorageError}

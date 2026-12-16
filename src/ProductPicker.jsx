@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ALL_VARIABLES, VARIABLE_GROUPS } from './mpas.js';
+import { getVariableGroupsForRegion } from './mpas.js';
 
 export default function ProductPicker({
   open,
+  region,
   currentId,
   favorites,
   storageError,
@@ -16,18 +17,20 @@ export default function ProductPicker({
   const searching = words.length > 0;
 
   const groups = useMemo(() => {
+    const regionGroups = getVariableGroupsForRegion(region);
+    const variables = regionGroups.flatMap(group => group.variables);
     const matches = product => words.every(word =>
       `${product.label} ${product.id}`.toLowerCase().includes(word.toLowerCase())
     );
-    const shown = ALL_VARIABLES.filter(matches);
+    const shown = variables.filter(matches);
     return [
       { label: 'Favorites', variables: shown.filter(product => favorites.includes(product.id)) },
-      ...VARIABLE_GROUPS.map(group => ({
+      ...regionGroups.map(group => ({
         label: group.label,
         variables: group.variables.filter(matches),
       })),
     ];
-  }, [favorites, words.join(' ')]);
+  }, [favorites, region, words.join(' ')]);
 
   useEffect(() => {
     if (!open) return;

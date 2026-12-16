@@ -36,13 +36,14 @@ The GitHub Actions **Build** workflow publishes both `web-build` (the standalone
 Images are loaded directly from [NOAA HRRR MPAS](https://rapidrefresh.noaa.gov/hrrr/MPAS/) using:
 
 ```text
-https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/{model}/{YYYYMMDDHH}/{region}/{variable}_{region}_sfc_f{HHH}.png
+https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/{model}/{YYYYMMDDHH}/{region}/{variable}_{region}_{level}_f{HHH}.png
 ```
 
 - Models: `mpas_physics_dev2_jet`, `mpas_physics_dev1_jet`
-- Regions: Full, NW, NC, NE, SW, SC, SE, and East CO (encoded as `East_CO` in image URLs)
+- Regions: Full, NW, NC, NE, SW, SC, SE, and East CO (image path code `EastCO`)
 - Model cycle: selected UTC date and cycle hour (`YYYYMMDDHH`)
-- Forecast leads: F00–F48 in three-hour increments, zero-padded to three digits in the filename
+- Forecast leads: F00–F48 in one-hour increments, zero-padded to three digits in the filename
+- East CO also offers 1 km reflectivity (`1ref`, level `1000m`)
 
 For example, the F18 composite-reflectivity image for the 06Z cycle is:
 

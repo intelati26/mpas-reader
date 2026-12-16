@@ -13,13 +13,16 @@ export const REGIONS = [
   { id: 'SW', label: 'SW' },
   { id: 'SC', label: 'SC' },
   { id: 'SE', label: 'SE' },
-  { id: 'East_CO', label: 'East CO' },
+  { id: 'East_CO', code: 'EastCO', label: 'East CO' },
 ];
 
 export const VARIABLE_GROUPS = [
   {
     label: 'Radar (simulated)',
-    variables: [{ id: 'cref', label: 'Composite reflectivity' }],
+    variables: [
+      { id: 'cref', label: 'Composite reflectivity' },
+      { id: '1ref', label: '1 km reflectivity', level: '1000m', regions: ['East_CO'] },
+    ],
   },
   {
     label: 'Temperature',
@@ -63,16 +66,34 @@ export const VARIABLE_GROUPS = [
   },
 ];
 
-export const HOURS = Array.from({ length: 17 }, (_, index) =>
-  String(index * 3).padStart(2, '0')
+export const HOURS = Array.from({ length: 49 }, (_, index) =>
+  String(index).padStart(2, '0')
 );
 
 export const ALL_VARIABLES = VARIABLE_GROUPS.flatMap(group => group.variables);
 
+export function getVariableGroupsForRegion(region) {
+  return VARIABLE_GROUPS
+    .map(group => ({
+      ...group,
+      variables: group.variables.filter(product => !product.regions || product.regions.includes(region)),
+    }))
+    .filter(group => group.variables.length > 0);
+}
+
+export function isVariableAvailableForRegion(variable, region) {
+  const product = ALL_VARIABLES.find(item => item.id === variable);
+  return Boolean(product && (!product.regions || product.regions.includes(region)));
+}
+
 export function getImageUrl({ model, region, variable, date, cycle, hour }) {
   const runtime = `${date}${cycle}`;
   const forecastHour = String(Number(hour)).padStart(3, '0');
-  return `https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/${model}/${runtime}/${region}/${variable}_${region}_sfc_f${forecastHour}.png`;
+  const regionCode = REGIONS.find(item => item.id === region)?.code ?? region;
+  const product = ALL_VARIABLES.find(item => item.id === variable);
+  const variableCode = product?.file ?? variable;
+  const level = product?.level ?? 'sfc';
+  return `https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/${model}/${runtime}/${regionCode}/${variableCode}_${regionCode}_${level}_f${forecastHour}.png`;
 }
 
 export function getTodayUtc() {

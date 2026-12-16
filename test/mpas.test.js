@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CYCLE_HOURS, getImageUrl, HOURS, MODELS, REGIONS } from '../src/mpas.js';
+import {
+  CYCLE_HOURS,
+  getImageUrl,
+  getVariableGroupsForRegion,
+  HOURS,
+  isVariableAvailableForRegion,
+  MODELS,
+  REGIONS,
+} from '../src/mpas.js';
 
 test('builds the NOAA MPAS URL format shown for the selected model cycle', () => {
   assert.equal(
@@ -14,6 +22,25 @@ test('builds the NOAA MPAS URL format shown for the selected model cycle', () =>
     }),
     'https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/mpas_physics_dev2_jet/2026121606/NC/cref_NC_sfc_f018.png'
   );
+});
+
+test('builds the East CO 1 km reflectivity URL using its published path tokens', () => {
+  assert.equal(
+    getImageUrl({
+      model: 'mpas_physics_dev2_jet',
+      region: 'East_CO',
+      variable: '1ref',
+      date: '20261216',
+      cycle: '06',
+      hour: '20',
+    }),
+    'https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/mpas_physics_dev2_jet/2026121606/EastCO/1ref_EastCO_1000m_f020.png'
+  );
+  assert.equal(isVariableAvailableForRegion('1ref', 'East_CO'), true);
+  assert.equal(isVariableAvailableForRegion('1ref', 'NC'), false);
+  assert.ok(getVariableGroupsForRegion('East_CO').some(group =>
+    group.variables.some(product => product.id === '1ref')
+  ));
 });
 
 test('offers both MPAS jet model variants', () => {
@@ -37,9 +64,9 @@ test('offers the NOAA regions and supported six-hour cycle choices', () => {
   assert.deepEqual(CYCLE_HOURS, ['00', '06', '12', '18']);
 });
 
-test('lists all forecast hours from F00 to F48 in three-hour steps', () => {
-  assert.equal(HOURS.length, 17);
+test('lists all forecast hours from F00 to F48 in one-hour steps', () => {
+  assert.equal(HOURS.length, 49);
   assert.equal(HOURS[0], '00');
   assert.equal(HOURS.at(-1), '48');
-  assert.ok(HOURS.every(hour => Number(hour) % 3 === 0));
+  assert.ok(HOURS.every((hour, index) => Number(hour) === index));
 });
