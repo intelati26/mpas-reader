@@ -23,14 +23,16 @@ npm start
 
 ## Android build
 
-Pushes and pull requests build a debug APK alongside the web export. Download
-`android-apk-debug` from the successful GitHub Actions run's artifacts.
+Pushes and pull requests build a self-contained release APK alongside the web
+export. Download `android-apk-release` from the successful GitHub Actions run's
+artifacts. This APK embeds the JavaScript bundle, so Metro does not need to be
+running on your computer.
 
 To build locally:
 
 ```bash
 npx expo prebuild --platform android
-cd android && ./gradlew assembleDebug
+cd android && ./gradlew assembleRelease
 ```
 
 ## Project Structure
