@@ -112,7 +112,6 @@ export default function GalleryScreen() {
           style={styles.thumbnail}
           contentFit="cover"
           transition={200}
-          placeholder={styles.placeholder}
         />
         <View style={styles.overlay}>
           <Text style={styles.typeLabel}>{item.type}</Text>
@@ -328,11 +327,6 @@ const styles = StyleSheet.create({
   thumbnail: {
     width: '100%',
     height: '100%',
-  },
-  placeholder: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#112240',
   },
   overlay: {
     position: 'absolute',
