@@ -58,6 +58,20 @@ test('builds and offers the 1 km reflectivity URL for NC', () => {
   assert.equal(isVariableAvailableForRegion('1ref', 'NC'), true);
 });
 
+test('uses lowercase full in the NOAA region path', () => {
+  assert.equal(
+    getImageUrl({
+      model: 'mpas_physics_dev1_jet',
+      region: 'Full',
+      variable: 'cref',
+      date: '20261216',
+      cycle: '06',
+      hour: '00',
+    }),
+    'https://rapidrefresh.noaa.gov/hrrr/MPAS/for_web/mpas_physics_dev1_jet/2026121606/full/cref_full_sfc_f000.png'
+  );
+});
+
 test('offers both MPAS jet model variants', () => {
   assert.deepEqual(MODELS.map(model => model.id), [
     'mpas_physics_dev2_jet',

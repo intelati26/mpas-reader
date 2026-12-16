@@ -6,7 +6,7 @@ export const MODELS = [
 export const CYCLE_HOURS = ['00', '06', '12', '18'];
 
 export const REGIONS = [
-  { id: 'Full', label: 'Full' },
+  { id: 'Full', code: 'full', label: 'Full' },
   { id: 'NW', label: 'NW' },
   { id: 'NC', label: 'NC' },
   { id: 'NE', label: 'NE' },
