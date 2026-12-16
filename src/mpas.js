@@ -36,7 +36,7 @@ export const VARIABLE_GROUPS = [
   {
     label: 'Pressure and moisture',
     variables: [
-      { id: 'dpt_2m', label: '2 m dewpoint' },
+      { id: 'dpt_2m', label: '2 m dewpoint', file: 'dewp', level: '2m' },
       { id: 'pwat', label: 'Precipitable water' },
       { id: 'rh_700', label: '700 mb relative humidity' },
       { id: 'rh_850', label: '850 mb relative humidity' },
