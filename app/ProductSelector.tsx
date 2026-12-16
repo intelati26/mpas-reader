@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   Platform,
   Keyboard,
+  Image as RNImage,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -144,10 +145,20 @@ export default function ProductSelector({
     setValidationError(null);
     const url = `https://rapidrefresh.noaa.gov/hrrr/MPAS/${config.region}/${config.variable}/${config.date}/${config.variable}_${config.region}_${config.date}_${config.hour}.png`;
     try {
-      const res = await fetch(url, { method: 'HEAD' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (Platform.OS === 'web') {
+        await new Promise<void>((resolve, reject) => {
+          const image = new window.Image();
+          image.onload = () => resolve();
+          image.onerror = () => reject(new Error('Image not found'));
+          image.src = url;
+        });
+      } else {
+        await new Promise<void>((resolve, reject) => {
+          RNImage.getSize(url, () => resolve(), reject);
+        });
+      }
       return true;
-    } catch (e) {
+    } catch {
       setValidationError('Image not found for this combination');
       return false;
     } finally {
