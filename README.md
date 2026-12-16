@@ -21,6 +21,18 @@ npm install
 npm start
 ```
 
+## Android build
+
+Pushes and pull requests build a debug APK alongside the web export. Download
+`android-apk-debug` from the successful GitHub Actions run's artifacts.
+
+To build locally:
+
+```bash
+npx expo prebuild --platform android
+cd android && ./gradlew assembleDebug
+```
+
 ## Project Structure
 
 ```
