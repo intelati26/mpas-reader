@@ -186,3 +186,27 @@ export async function probeHours(catalog, plot, onFound, signal) {
     else cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
   }
 }
+
+/**
+ * The newest run on the catalog page can have no PNGs at all (NOAA's own viewer then says "could not display
+ * images"). Walk back through the page's run list, newest first, and return the label of the first older run
+ * that has a frame for this product. A few spread-out hours per run, one request at a time.
+ */
+export async function findRunWithFrames(catalog, plot, signal, maxRuns = 10) {
+  const i = Math.max(0, catalog.runs.findIndex(r => r.run === catalog.run));
+  const probe = [3, 6, 12].filter(h => plot.hours.includes(h));
+  if (!probe.length) probe.push(...plot.hours.slice(0, 3));
+  for (const r of catalog.runs.slice(i + 1, i + 1 + maxRuns)) {
+    for (const h of probe) {
+      if (signal?.aborted) return null;
+      const url = imageUrl(catalog.model, r.run, catalog.domain, plot.name, h);
+      try {
+        if (await cached(`img:${url}`, 10 * 60_000, () => politeImageExists(url, signal))) return r.label;
+      } catch {
+        return null; // aborted
+      }
+      cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
+    }
+  }
+  return null;
+}
