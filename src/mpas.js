@@ -74,11 +74,20 @@ export function parseCatalog(model, domain, html) {
 }
 
 // ---- polite request layer ----------------------------------------------
-const MIN_GAP_MS = 750;
+const MIN_GAP_MS = 500;
 const MAX_RETRIES = 2;
 let chain = Promise.resolve();
 let lastStart = 0;
 let pausedUntil = 0;
+
+// ---- user-visible status: what we're asking NOAA for, and how long until the next request ----------
+let status = { label: '', until: 0, backoff: false };
+const listeners = new Set();
+const emit = patch => { status = { ...status, ...patch }; listeners.forEach(f => f()); };
+export const subscribeStatus = f => { listeners.add(f); return () => listeners.delete(f); };
+export const getStatus = () => status;
+/** Describe the current activity ('' = idle). */
+export const setActivity = label => { if (status.label !== label) emit({ label }); };
 
 const sleep = (ms, signal) =>
   new Promise((resolve, reject) => {
@@ -91,7 +100,10 @@ const sleep = (ms, signal) =>
 async function gate(signal) {
   if (signal?.aborted) throw new Error('aborted');
   const wait = Math.max(lastStart + MIN_GAP_MS, pausedUntil) - Date.now();
-  if (wait > 0) await sleep(wait, signal);
+  if (wait > 0) {
+    emit({ until: Date.now() + wait, backoff: pausedUntil > lastStart + MIN_GAP_MS });
+    try { await sleep(wait, signal); } finally { emit({ until: 0, backoff: false }); }
+  }
   lastStart = Date.now();
 }
 
@@ -163,8 +175,13 @@ export const fetchModels = () =>
 /** `runLabel` is a label from the run list (e.g. '16 Dec 2026 - 02Z'); omit for the latest run. */
 export const fetchCatalog = (model, domain = DEFAULT_DOMAIN, runLabel = null, signal) =>
   cached(`cat:${model}:${domain}:${runLabel}`, 10 * 60_000, async () => {
+    setActivity('Loading the product list from NOAA');
     const q = `dsKey=${encodeURIComponent(model)}&domain=${encodeURIComponent(domain)}` + (runLabel ? `&run_time=${encodeURIComponent(runLabel)}` : '');
-    return parseCatalog(model, domain, await getText(`${baseUrl()}Welcome.cgi?${q}`, signal));
+    try {
+      return parseCatalog(model, domain, await getText(`${baseUrl()}Welcome.cgi?${q}`, signal));
+    } finally {
+      setActivity('');
+    }
   });
 
 /**
@@ -173,8 +190,18 @@ export const fetchCatalog = (model, domain = DEFAULT_DOMAIN, runLabel = null, si
  * The browser keeps what it loaded, so showing a found frame costs no second download.
  */
 export async function probeHours(catalog, plot, onFound, signal) {
+  try {
+    await probeAll(catalog, plot, onFound, signal);
+  } finally {
+    setActivity('');
+  }
+}
+
+async function probeAll(catalog, plot, onFound, signal) {
+  let n = 0;
   for (const h of plot.hours) {
     if (signal?.aborted) return;
+    setActivity(`Checking forecast hour f${String(h).padStart(3, '0')} (${++n} of ${plot.hours.length})`);
     const url = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, h);
     let exists;
     try {
@@ -198,9 +225,14 @@ export async function findRunWithFrames(catalog, plot, signal, maxRuns = 30) {
   // can be a dozen runs back).
   const probe = [3, 6, 1].filter(h => plot.hours.includes(h)).slice(0, 1);
   if (!probe.length) probe.push(plot.hours[0]);
-  for (const r of catalog.runs.slice(i + 1, i + 1 + maxRuns)) {
+  const older = catalog.runs.slice(i + 1, i + 1 + maxRuns);
+  let k = 0;
+  try {
+  for (const r of older) {
+    k++;
     for (const h of probe) {
       if (signal?.aborted) return null;
+      setActivity(`Newest run has no images: trying ${r.label} (${k} of ${older.length})`);
       const url = imageUrl(catalog.model, r.run, catalog.domain, plot.name, h);
       try {
         if (await cached(`img:${url}`, 10 * 60_000, () => politeImageExists(url, signal))) return r.label;
@@ -211,4 +243,7 @@ export async function findRunWithFrames(catalog, plot, signal, maxRuns = 30) {
     }
   }
   return null;
+  } finally {
+    setActivity('');
+  }
 }
