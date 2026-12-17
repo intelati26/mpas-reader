@@ -217,3 +217,67 @@ export async function probeHours(
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Native thumbnails: the web build gets one-at-a-time loading from the proxy,
+// but on the phone the image views hit NOAA directly, all at once. Queue them
+// so each waits for the previous one to finish (or fail) plus a short pause.
+// ---------------------------------------------------------------------------
+const IMG_GAP_MS = 300;
+let imgChain: Promise<unknown> = Promise.resolve();
+
+/** Resolves when it is this image's turn; call the returned `done` when it loaded or failed. */
+export function waitForImageTurn(signal: AbortSignal): Promise<() => void> {
+  return new Promise((resolve, reject) => {
+    imgChain = imgChain.then(
+      () =>
+        new Promise<void>(release => {
+          if (signal.aborted) return release();
+          let finished = false;
+          const done = () => {
+            if (finished) return;
+            finished = true;
+            setTimeout(release, IMG_GAP_MS);
+          };
+          signal.addEventListener('abort', done);
+          setTimeout(done, 15_000); // never let one stuck image block the rest
+          resolve(done);
+        })
+    );
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+}
+
+/**
+ * The catalog page can advertise a newest run whose PNGs were never written
+ * (the site's own viewer says "could not display images"). Step back an hour
+ * at a time, one HEAD each, to the newest earlier run that really has them.
+ */
+export async function findRunWithImages(
+  catalog: MPASCatalog,
+  plot: MPASPlot,
+  maxHoursBack = 30,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const r = catalog.run;
+  const t0 = Date.UTC(+r.slice(0, 4), +r.slice(4, 6) - 1, +r.slice(6, 8), +r.slice(8, 10));
+  const hour = plot.hours[Math.min(3, plot.hours.length - 1)];
+  for (let back = 1; back <= maxHoursBack; back++) {
+    if (signal?.aborted) return null;
+    const d = new Date(t0 - back * 3_600_000);
+    const run = d.toISOString().replace(/\D/g, '').slice(0, 10);
+    const url = imageUrl(catalog.model, run, catalog.domain, plot.name, hour);
+    try {
+      const exists = await cached(`img:${url}`, FOUND_TTL, 0, async () => {
+        const res = await politeFetch(url, { method: 'HEAD' }, signal);
+        if (res.status >= 500 || res.status === 429) throw new Error(`HTTP ${res.status}`);
+        return res.ok;
+      });
+      if (exists) return run;
+    } catch {
+      if (signal?.aborted) return null;
+      return null;
+    }
+  }
+  return null;
+}
