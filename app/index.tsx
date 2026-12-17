@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { Platform } from 'react-native';
 import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, StyleSheet, Dimensions, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -12,6 +13,8 @@ import {
   formatRun,
   imageUrl,
   probeHours,
+  findRunWithImages,
+  waitForImageTurn,
   type MPASCatalog,
   type MPASModel,
 } from '../lib/mpas';
@@ -25,6 +28,34 @@ interface MPASImage {
   timestamp: string;
   type: string;
   region: string;
+}
+
+function Thumb({ url }: { url: string }) {
+  const [uri, setUri] = useState<string | null>(Platform.OS === 'web' ? url : null);
+  const [release, setRelease] = useState<(() => void) | null>(null);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const ctl = new AbortController();
+    waitForImageTurn(ctl.signal)
+      .then(done => {
+        setRelease(() => done);
+        setUri(url);
+      })
+      .catch(() => {});
+    return () => ctl.abort();
+  }, [url]);
+  const finish = () => release?.();
+  return (
+    <ExpoImage
+      source={uri ? { uri } : undefined}
+      style={styles.thumbnail}
+      contentFit="cover"
+      transition={200}
+      cachePolicy="disk"
+      onLoad={finish}
+      onError={finish}
+    />
+  );
 }
 
 export default function GalleryScreen() {
@@ -86,9 +117,20 @@ export default function GalleryScreen() {
     setProbing(true);
     const ctl = new AbortController();
     const timer = setTimeout(() => {
-      probeHours(catalog, plot, h => setHours(prev => [...prev, h].sort((a, b) => a - b)), ctl.signal).finally(() => {
-        if (!ctl.signal.aborted) setProbing(false);
-      });
+      let found = 0;
+      probeHours(catalog, plot, h => {
+        found++;
+        setHours(prev => [...prev, h].sort((a, b) => a - b));
+      }, ctl.signal)
+        .then(async () => {
+          if (found || ctl.signal.aborted) return;
+          // Newest advertised run has no images: fall back to the newest one that does.
+          const run = await findRunWithImages(catalog, plot, 30, ctl.signal);
+          if (run && !ctl.signal.aborted) setCatalog({ ...catalog, run });
+        })
+        .finally(() => {
+          if (!ctl.signal.aborted) setProbing(false);
+        });
     }, 600);
     return () => {
       clearTimeout(timer);
@@ -114,7 +156,7 @@ export default function GalleryScreen() {
       activeOpacity={0.8}
     >
       <View style={styles.imageContainer}>
-        <ExpoImage source={{ uri: item.url }} style={styles.thumbnail} contentFit="cover" transition={200} />
+        <Thumb url={item.url} />
         <View style={styles.overlay}>
           <Text style={styles.typeLabel} numberOfLines={1}>{item.type}</Text>
           <Text style={styles.timeLabel}>{item.timestamp}</Text>
