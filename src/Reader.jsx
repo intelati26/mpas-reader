@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './style.css';
 import {
-  DEFAULT_DOMAIN, DEFAULT_MODEL, DOMAINS, fetchCatalog, fetchLatestRuns, fetchModels, findRunWithFrames, formatRun, getStatus, imageUrl, noteImage, subscribeStatus, verifyRun,
+  DEFAULT_DOMAIN, DEFAULT_MODEL, canShare, shareImage, DOMAINS, fetchCatalog, fetchLatestRuns, fetchModels, findRunWithFrames, formatRun, getStatus, imageUrl, noteImage, subscribeStatus, verifyRun,
 } from './mpas.js';
 import { BUCKETS, bucketOf, favKey } from './buckets.js';
 
@@ -133,6 +133,16 @@ export default function Reader() {
   const when = hour != null && catalog ? validTime(catalog.run, hour) : null;
   const src = hour != null && catalog && plot ? imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, hour) : null;
 
+  const [shareError, setShareError] = useState(null);
+  const share = async () => {
+    setShareError(null);
+    const v = new Date(Date.UTC(+catalog.run.slice(0, 4), +catalog.run.slice(4, 6) - 1, +catalog.run.slice(6, 8), +catalog.run.slice(8, 10) + hour));
+    const local = v.toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', timeZoneName: 'short' }).replace(',', '');
+    const name = `${catalog.model}_${plot.name}_${catalog.run}_f${String(hour).padStart(3, '0')}.png`;
+    try { await shareImage(src, name, `${plot.label} · ${catalog.model} · valid ${local}`); }
+    catch (e) { if (!/cancel/i.test(String(e?.message ?? e))) setShareError('Could not share the image'); }
+  };
+
   const toggleFav = name => {
     const next = new Set(favs);
     next.has(favKey(name)) ? next.delete(favKey(name)) : next.add(favKey(name));
@@ -180,6 +190,8 @@ export default function Reader() {
         )}
       </div>
 
+      {canShare() && <button className="share" disabled={!src} onClick={share}>Share image</button>}
+      {shareError && <div className="status">{shareError}</div>}
       <StatusLine />
 
       <div className="timeline">

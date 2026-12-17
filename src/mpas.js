@@ -28,6 +28,21 @@ export const imageUrl = (model, run, domain, plot, hour) =>
   `${baseUrl()}for_web/${model}/${run}/${domain}/${plot}_f${String(hour).padStart(3, '0')}.png`;
 export const formatRun = run => `${run.slice(0, 4)}-${run.slice(4, 6)}-${run.slice(6, 8)} ${run.slice(8, 10)}Z`;
 
+/** Android only: hand the PNG to the system share sheet (which also covers "save to Files"). */
+export const canShare = capacitor;
+export async function shareImage(url, filename, text) {
+  const [{ Filesystem, Directory }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
+  setActivity('Preparing the image to share');
+  try {
+    // Native download (no browser CORS); the file goes to the app's cache, which the share sheet can read.
+    await Filesystem.downloadFile({ url, path: filename, directory: Directory.Cache });
+    const { uri } = await Filesystem.getUri({ path: filename, directory: Directory.Cache }); // file:// URI, which Share requires
+    await Share.share({ title: filename, text, files: [uri], dialogTitle: 'Share image' });
+  } finally {
+    setActivity('');
+  }
+}
+
 const decode = s => s.replace(/&amp;/g, '&').replace(/&#160;?/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Single-model entries only (the site also lists "A / B" comparison entries). */

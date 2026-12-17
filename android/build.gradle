@@ -27,3 +27,14 @@ allprojects {
 task clean(type: Delete) {
     delete rootProject.buildDir
 }
+
+// Some Capacitor plugins pin a JDK 21 Kotlin toolchain. Build them with the JDK running Gradle instead (no extra
+// JDK to install; they still compile to Java 21 bytecode via their own compileOptions).
+subprojects { sub ->
+    sub.afterEvaluate {
+        def kt = sub.extensions.findByName('kotlin')
+        if (kt != null) {
+            kt.jvmToolchain { it.languageVersion = JavaLanguageVersion.of(JavaVersion.current().majorVersion.toInteger()) }
+        }
+    }
+}
