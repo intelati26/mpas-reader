@@ -35,7 +35,9 @@ export async function shareImage(url, filename, text) {
   setActivity('Preparing the image to share');
   try {
     // Native download (no browser CORS); the file goes to the app's cache, which the share sheet can read.
-    await Filesystem.downloadFile({ url, path: filename, directory: Directory.Cache });
+    // Same polite queue as every other NOAA request, and a frame shared before is reused, not fetched again.
+    const have = await Filesystem.stat({ path: filename, directory: Directory.Cache }).then(() => true, () => false);
+    if (!have) await queue(async () => { await gate(); await Filesystem.downloadFile({ url, path: filename, directory: Directory.Cache }); });
     const { uri } = await Filesystem.getUri({ path: filename, directory: Directory.Cache }); // file:// URI, which Share requires
     await Share.share({ title: filename, text, files: [uri], dialogTitle: 'Share image' });
   } finally {
