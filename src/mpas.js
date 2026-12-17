@@ -54,6 +54,13 @@ export function parseRuns(html) {
   return out;
 }
 
+/** The page's "Domain" list: [['full', 'Full'], ['NW', 'NW'], ...]; empty if the page has none. */
+export function parseDomains(html) {
+  const select = html.match(/<select name="domain"[^>]*>([\s\S]*?)<\/select>/i);
+  if (!select) return [];
+  return [...select[1].matchAll(/<option value="([^"]+)"[^>]*>([^<]*)<\/option>/gi)].map(m => [m[1], decode(m[2])]);
+}
+
 export function parseCatalog(model, domain, html) {
   const run = html.match(/runtime=(\d{10})/i)?.[1] ?? html.match(/runTime=(\d{10})/i)?.[1];
   if (!run) throw new Error('This model has no current run or no plots for this domain');
@@ -70,7 +77,7 @@ export function parseCatalog(model, domain, html) {
     }
     if (name && hours.size) plots.push({ name, label: decode(label[1]), hours: [...hours].sort((a, b) => a - b) });
   }
-  return { model, domain, run, plots, runs: parseRuns(html) };
+  return { model, domain, run, plots, runs: parseRuns(html), domains: parseDomains(html) };
 }
 
 // ---- polite request layer ----------------------------------------------

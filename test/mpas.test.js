@@ -26,3 +26,10 @@ test('parseRuns converts labels to YYYYMMDDHH', () =>
     { label: '16 Dec 2026 - 04Z', run: '2026121604', selected: true },
     { label: '5 Dec 2026 - 00Z', run: '2026120500', selected: false },
   ]));
+
+test('parseDomains reads the page domain list', async () => {
+  const { parseDomains } = await import('../src/mpas.js');
+  const html = '<select name="domain" onChange="x"><option value="full" selected>Full</option><option value="EastCO">East CO</option></select>';
+  assert.deepEqual(parseDomains(html), [['full', 'Full'], ['EastCO', 'East CO']]);
+  assert.deepEqual(parseDomains('<p>none</p>'), []);
+});

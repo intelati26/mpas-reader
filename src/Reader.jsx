@@ -28,7 +28,8 @@ const loadFavs = () => { try { return new Set(JSON.parse(localStorage.getItem('m
 
 export default function Reader() {
   const [models, setModels] = useState([]);
-  const [model, setModel] = useState(DEFAULT_MODEL);
+  const savedModel = useRef(localStorage.getItem('mpas.model')); // set once the user has picked a model themselves
+  const [model, setModel] = useState(savedModel.current || DEFAULT_MODEL);
   const [domain, setDomain] = useState(DEFAULT_DOMAIN);
   const [runLabel, setRunLabel] = useState(null); // null = latest run
   const [catalog, setCatalog] = useState(null);
@@ -54,6 +55,23 @@ export default function Reader() {
       .finally(() => setCheckingAll(false));
   };
   const checkRef = useRef(null);
+
+  // Never picked a model? If the starting model's newest run is stale, look at all models once and switch to the newest.
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (autoTried.current || savedModel.current || !catalog || !models.length) return;
+    autoTried.current = true;
+    const t = Date.UTC(+catalog.run.slice(0, 4), +catalog.run.slice(4, 6) - 1, +catalog.run.slice(6, 8), +catalog.run.slice(8, 10));
+    if (Date.now() - t < 12 * 3600_000) return;
+    const ctl = new AbortController();
+    checkRef.current = ctl;
+    const seen = {};
+    fetchLatestRuns(models, domain, (key, run) => { seen[key] = run; setLatest(p => ({ ...p, [key]: run })); }, ctl.signal).then(() => {
+      if (ctl.signal.aborted) return;
+      const best = Object.entries(seen).filter(([, r]) => r).sort((a, b) => b[1].localeCompare(a[1]))[0];
+      if (best && best[1] > catalog.run) { setModel(best[0]); setRunLabel(null); }
+    });
+  }, [catalog, models]);
   useEffect(() => () => checkRef.current?.abort(), []);
 
   // Catalog (debounced so changing model/domain quickly doesn't queue requests).
@@ -128,7 +146,7 @@ export default function Reader() {
         <h1>MPAS Reader</h1>
         <div className="sub">{catalog ? `RUN ${formatRun(catalog.run)}` : 'NOAA RAPID REFRESH'}</div>
         <div className="row">
-          <select value={model} onChange={e => { setModel(e.target.value); setRunLabel(null); }} aria-label="Model">
+          <select value={model} onChange={e => { savedModel.current = e.target.value; localStorage.setItem('mpas.model', e.target.value); setModel(e.target.value); setRunLabel(null); }} aria-label="Model">
             {(models.length ? models : [{ key: DEFAULT_MODEL, label: DEFAULT_MODEL }]).map(m => (
               <option key={m.key} value={m.key}>
                 {m.label}{m.key in latest ? ` — ${latest[m.key] ? runAge(latest[m.key]) : 'no run'}` : ''}
@@ -143,7 +161,7 @@ export default function Reader() {
             {(catalog?.runs ?? []).slice(0, 80).map(r => <option key={r.run} value={r.label}>{r.label}</option>)}
           </select>
           <select value={domain} onChange={e => setDomain(e.target.value)} aria-label="Domain">
-            {DOMAINS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            {(catalog?.domains?.length ? catalog.domains : DOMAINS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
           <button className="primary" disabled={!catalog} onClick={() => setPickerOpen(true)}>{plot ? plot.label : 'Product'} ▾</button>
         </div>
