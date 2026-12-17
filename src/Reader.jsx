@@ -62,15 +62,16 @@ export default function Reader() {
     setProbing(true);
     const ctl = new AbortController();
     const t = setTimeout(() => {
-      let found = 0;
+      let found = 0, switched = false;
       probeHours(catalog, plot, h => { found++; setHours(prev => [...prev, h].sort((a, b) => a - b)); }, ctl.signal)
         .then(async () => {
           // Newest run has no images at all: switch to the newest older run that does (only when on "latest").
           if (found || ctl.signal.aborted || runLabel) return;
           const label = await findRunWithFrames(catalog, plot, ctl.signal);
-          if (label && !ctl.signal.aborted) setRunLabel(label);
+          if (label && !ctl.signal.aborted) { switched = true; setRunLabel(label); }
         })
-        .finally(() => { if (!ctl.signal.aborted) setProbing(false); });
+        // When switching runs, stay in "checking" until the new run's catalog arrives (no "nothing published" flash).
+        .finally(() => { if (!ctl.signal.aborted && !switched) setProbing(false); });
     }, 600);
     return () => { clearTimeout(t); ctl.abort(); };
   }, [catalog, plot]);

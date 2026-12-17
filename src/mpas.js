@@ -198,10 +198,10 @@ export async function probeHours(catalog, plot, onFound, signal) {
 }
 
 async function probeAll(catalog, plot, onFound, signal) {
-  let n = 0;
+  let n = 0, found = 0;
   for (const h of plot.hours) {
     if (signal?.aborted) return;
-    setActivity(`Checking forecast hour f${String(h).padStart(3, '0')} (${++n} of ${plot.hours.length})`);
+    setActivity(`Checking f${String(h).padStart(3, '0')} (${++n} of ${plot.hours.length}) · ${found} ready to view, keep browsing`);
     const url = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, h);
     let exists;
     try {
@@ -209,7 +209,7 @@ async function probeAll(catalog, plot, onFound, signal) {
     } catch {
       return; // aborted
     }
-    if (exists) onFound(h);
+    if (exists) { found++; onFound(h); }
     else cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
   }
 }
