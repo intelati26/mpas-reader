@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './style.css';
 import {
-  DEFAULT_DOMAIN, DEFAULT_MODEL, DOMAINS, fetchCatalog, fetchModels, findRunWithFrames, formatRun, getStatus, imageUrl, noteImage, subscribeStatus, verifyRun,
+  DEFAULT_DOMAIN, DEFAULT_MODEL, DOMAINS, fetchCatalog, fetchLatestRuns, fetchModels, findRunWithFrames, formatRun, getStatus, imageUrl, noteImage, subscribeStatus, verifyRun,
 } from './mpas.js';
 import { BUCKETS, bucketOf, favKey } from './buckets.js';
 
@@ -14,6 +14,14 @@ const pad = n => String(n).padStart(2, '0');
 function validTime(run, h) {
   const d = new Date(Date.UTC(+run.slice(0, 4), +run.slice(4, 6) - 1, +run.slice(6, 8), +run.slice(8, 10) + h));
   return { day: `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`, time: `${pad(d.getUTCHours())}Z` };
+}
+
+/** Age and local clock time of a run 'YYYYMMDDHH' (UTC), e.g. "Thu 8 AM CST · 5 h ago". */
+function runAge(run) {
+  const t = Date.UTC(+run.slice(0, 4), +run.slice(4, 6) - 1, +run.slice(6, 8), +run.slice(8, 10));
+  const local = new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', timeZoneName: 'short' }).replace(',', '');
+  const h = Math.max(0, Math.round((Date.now() - t) / 3600_000));
+  return `${local} · ${h < 48 ? `${h} h` : `${Math.round(h / 24)} d`} ago`;
 }
 
 const loadFavs = () => { try { return new Set(JSON.parse(localStorage.getItem('mpas.favs') || '[]')); } catch { return new Set(); } };
@@ -34,6 +42,19 @@ export default function Reader() {
   const [favs, setFavs] = useState(loadFavs);
 
   useEffect(() => { fetchModels().then(setModels).catch(() => {}); }, []);
+
+  // Optional quick check: newest run of every model (one polite request each, only when asked).
+  const [latest, setLatest] = useState({});
+  const [checkingAll, setCheckingAll] = useState(false);
+  const checkAll = () => {
+    setCheckingAll(true);
+    const ctl = new AbortController();
+    checkRef.current = ctl;
+    fetchLatestRuns(models, domain, (key, run) => setLatest(p => ({ ...p, [key]: run })), ctl.signal)
+      .finally(() => setCheckingAll(false));
+  };
+  const checkRef = useRef(null);
+  useEffect(() => () => checkRef.current?.abort(), []);
 
   // Catalog (debounced so changing model/domain quickly doesn't queue requests).
   useEffect(() => {
@@ -108,8 +129,15 @@ export default function Reader() {
         <div className="sub">{catalog ? `RUN ${formatRun(catalog.run)}` : 'NOAA RAPID REFRESH'}</div>
         <div className="row">
           <select value={model} onChange={e => { setModel(e.target.value); setRunLabel(null); }} aria-label="Model">
-            {(models.length ? models : [{ key: DEFAULT_MODEL, label: DEFAULT_MODEL }]).map(m => <option key={m.key} value={m.key}>{m.label}</option>)}
+            {(models.length ? models : [{ key: DEFAULT_MODEL, label: DEFAULT_MODEL }]).map(m => (
+              <option key={m.key} value={m.key}>
+                {m.label}{m.key in latest ? ` — ${latest[m.key] ? runAge(latest[m.key]) : 'no run'}` : ''}
+              </option>
+            ))}
           </select>
+          <button disabled={checkingAll || !models.length} onClick={checkAll} title="Look up the newest run of every model">
+            {checkingAll ? 'Checking…' : 'Latest runs'}
+          </button>
           <select value={runLabel ?? catalog?.runs.find(r => r.selected)?.label ?? ''} onChange={e => setRunLabel(e.target.value)}
             disabled={!catalog?.runs.length} aria-label="Run">
             {(catalog?.runs ?? []).slice(0, 80).map(r => <option key={r.run} value={r.label}>{r.label}</option>)}

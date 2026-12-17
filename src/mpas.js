@@ -178,9 +178,9 @@ export const fetchModels = () =>
   cached('models', 60 * 60_000, async () => parseModels(await getText(`${baseUrl()}Welcome.cgi`)));
 
 /** `runLabel` is a label from the run list (e.g. '16 Dec 2026 - 02Z'); omit for the latest run. */
-export const fetchCatalog = (model, domain = DEFAULT_DOMAIN, runLabel = null, signal) =>
+export const fetchCatalog = (model, domain = DEFAULT_DOMAIN, runLabel = null, signal, activity = 'Loading the product list from NOAA') =>
   cached(`cat:${model}:${domain}:${runLabel}`, 10 * 60_000, async () => {
-    setActivity('Loading the product list from NOAA');
+    setActivity(activity);
     const q = `dsKey=${encodeURIComponent(model)}&domain=${encodeURIComponent(domain)}` + (runLabel ? `&run_time=${encodeURIComponent(runLabel)}` : '');
     try {
       return parseCatalog(model, domain, await getText(`${baseUrl()}Welcome.cgi?${q}`, signal));
@@ -188,6 +188,24 @@ export const fetchCatalog = (model, domain = DEFAULT_DOMAIN, runLabel = null, si
       setActivity('');
     }
   });
+
+/**
+ * Newest advertised run of every model, one catalog page each (the same polite queue and 10-minute cache the
+ * reader uses, so re-checking costs nothing). Reports each model as it arrives: run 'YYYYMMDDHH', or null when
+ * the model has no current run. This is what NOAA advertises; the frames themselves are checked on opening.
+ */
+export async function fetchLatestRuns(models, domain, onResult, signal) {
+  for (let i = 0; i < models.length; i++) {
+    if (signal?.aborted) return;
+    try {
+      const c = await fetchCatalog(models[i].key, domain, null, signal, `Checking newest run (${i + 1} of ${models.length}): ${models[i].label}`);
+      onResult(models[i].key, c.run);
+    } catch (e) {
+      if (signal?.aborted) return;
+      onResult(models[i].key, null);
+    }
+  }
+}
 
 /**
  * The catalog lists PNGs that were never written (and the real ones are sparse, e.g. f008 and f018 but not
