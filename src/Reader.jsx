@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './style.css';
 import {
-  DEFAULT_DOMAIN, DEFAULT_MODEL, DOMAINS, fetchCatalog, fetchModels, findRunWithFrames, formatRun, getStatus, imageUrl, probeHours, subscribeStatus,
+  DEFAULT_DOMAIN, DEFAULT_MODEL, DOMAINS, fetchCatalog, fetchModels, findRunWithFrames, formatRun, getStatus, imageUrl, noteImage, subscribeStatus, verifyRun,
 } from './mpas.js';
 import { BUCKETS, bucketOf, favKey } from './buckets.js';
 
@@ -63,7 +63,13 @@ export default function Reader() {
     const ctl = new AbortController();
     const t = setTimeout(() => {
       let found = 0, switched = false;
-      probeHours(catalog, plot, h => { found++; setHours(prev => [...prev, h].sort((a, b) => a - b)); }, ctl.signal)
+      verifyRun(catalog, plot, {
+        onAll: hs => { found = hs.length; setHours(hs); },
+        onFound: h => { found++; setHours(prev => [...prev, h].sort((a, b) => a - b)); },
+        onMissing: h => setHours(prev => prev.filter(x => x !== h)),
+        getFocus: () => hourRef.current,
+        signal: ctl.signal,
+      })
         .then(async () => {
           // Newest run has no images at all: switch to the newest older run that does (only when on "latest").
           if (found || ctl.signal.aborted || runLabel) return;
@@ -76,10 +82,12 @@ export default function Reader() {
     return () => { clearTimeout(t); ctl.abort(); };
   }, [catalog, plot]);
 
-  // Keep the shown hour if it still exists, else the first one found.
+  // Keep the shown hour if it still exists; if it was just found missing, move to the next one (else the last).
   useEffect(() => {
-    setHour(h => (hours.includes(h) ? h : hours[0] ?? null));
+    setHour(h => (hours.includes(h) ? h : h == null ? hours[0] ?? null : hours.find(x => x > h) ?? hours[hours.length - 1] ?? null));
   }, [hours]);
+  const hourRef = useRef(null);
+  useEffect(() => { hourRef.current = hour; }, [hour]);
 
   const idx = hours.indexOf(hour);
   const go = i => setHour(hours[Math.max(0, Math.min(hours.length - 1, i))]);
@@ -114,7 +122,11 @@ export default function Reader() {
       </header>
 
       <div className="viewer">
-        {src ? <img key={src} src={src} alt={plot.label} /> : (
+        {src ? (
+          <img key={src} src={src} alt={plot.label}
+            onLoad={() => noteImage(catalog.model, catalog.run, catalog.domain, plot.name, hour, true)}
+            onError={() => { noteImage(catalog.model, catalog.run, catalog.domain, plot.name, hour, false); setHours(prev => prev.filter(x => x !== hour)); }} />
+        ) : (
           <div className="note">
             {error ? `${error}.` : !catalog ? 'Loading…' : probing ? 'Checking which images NOAA has published…'
               : "NOAA hasn't published any images for this product yet. Try another product, domain or model."}

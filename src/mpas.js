@@ -247,3 +247,63 @@ export async function findRunWithFrames(catalog, plot, signal, maxRuns = 30) {
     setActivity('');
   }
 }
+
+/** The displayed <img> already knows whether its frame exists: record that so no request is repeated. */
+export function noteImage(model, run, domain, plotName, hour, ok) {
+  const url = imageUrl(model, run, domain, plotName, hour);
+  cache.set(`img:${url}`, { at: Date.now(), ttl: ok ? 10 * 60_000 : 3 * 60_000, value: ok });
+}
+
+/**
+ * Check the FIRST hour only. If it exists, assume the run is real: report every advertised hour at once
+ * (`onAll`), then verify the rest in the background, nearest to what the user is looking at first
+ * (`getFocus()`), reporting gaps via `onMissing`. If the first hour is missing, fall back to the full
+ * one-by-one check (`onFound` per hour). Returns the number of frames believed to exist.
+ */
+export async function verifyRun(catalog, plot, { onAll, onFound, onMissing, getFocus, signal }) {
+  const first = plot.hours[0];
+  const url0 = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, first);
+  setActivity(`Checking the first frame (f${String(first).padStart(3, '0')})`);
+  let ok;
+  try {
+    ok = await cached(`img:${url0}`, 10 * 60_000, () => politeImageExists(url0, signal));
+  } catch {
+    setActivity('');
+    return 0; // aborted
+  }
+  if (!ok) {
+    cache.set(`img:${url0}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
+    await probeHours(catalog, plot, onFound, signal);
+    return -1; // caller decides (it re-probed everything; it counts via onFound)
+  }
+  onAll(plot.hours);
+  const todo = new Set(plot.hours.filter(h => h !== first));
+  const total = todo.size;
+  try {
+    while (todo.size && !signal?.aborted) {
+      // Frames the user is already looking at are verified by the <img> itself (noteImage): skip those.
+      const focus = getFocus?.() ?? first;
+      let h = null;
+      for (const c of todo) {
+        const u = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, c);
+        const hit = cache.get(`img:${u}`);
+        if (hit && Date.now() - hit.at < hit.ttl) { todo.delete(c); if (!hit.value) onMissing(c); continue; }
+        if (h === null || Math.abs(c - focus) < Math.abs(h - focus)) h = c;
+      }
+      if (h === null) break;
+      todo.delete(h);
+      setActivity(`Verifying frames in the background (${total - todo.size} of ${total}) · browse freely`);
+      const url = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, h);
+      let exists;
+      try {
+        exists = await cached(`img:${url}`, 10 * 60_000, () => politeImageExists(url, signal));
+      } catch {
+        return plot.hours.length; // aborted
+      }
+      if (!exists) { cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false }); onMissing(h); }
+    }
+  } finally {
+    setActivity('');
+  }
+  return plot.hours.length;
+}
