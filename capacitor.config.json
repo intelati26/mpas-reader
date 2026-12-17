@@ -1,0 +1,8 @@
+{
+  "appId": "app.mpasreader.mobile",
+  "appName": "MPAS Reader",
+  "webDir": "dist",
+  "backgroundColor": "#0f172a",
+  "android": { "allowMixedContent": false },
+  "plugins": { "CapacitorHttp": { "enabled": true } }
+}
