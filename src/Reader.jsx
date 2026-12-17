@@ -1,7 +1,8 @@
+import { useSyncExternalStore } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './style.css';
 import {
-  DEFAULT_DOMAIN, DEFAULT_MODEL, DOMAINS, fetchCatalog, fetchModels, findRunWithFrames, formatRun, imageUrl, probeHours,
+  DEFAULT_DOMAIN, DEFAULT_MODEL, DOMAINS, fetchCatalog, fetchModels, findRunWithFrames, formatRun, getStatus, imageUrl, probeHours, subscribeStatus,
 } from './mpas.js';
 import { BUCKETS, bucketOf, favKey } from './buckets.js';
 
@@ -120,6 +121,8 @@ export default function Reader() {
         )}
       </div>
 
+      <StatusLine />
+
       <div className="timeline">
         <button disabled={idx <= 0} onClick={() => go(idx - 1)}>◀</button>
         <input type="range" min={0} max={Math.max(0, hours.length - 1)} value={Math.max(0, idx)} disabled={hours.length < 2}
@@ -205,4 +208,21 @@ function ProductPicker({ plots, current, favs, onToggle, onPick, onClose }) {
       </div>
     </div>
   );
+}
+
+/** What we're asking NOAA for, and a countdown to the next request (hidden when idle). */
+function StatusLine() {
+  const st = useSyncExternalStore(subscribeStatus, getStatus);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!st.until) return;
+    const t = setInterval(() => tick(n => n + 1), 100);
+    return () => clearInterval(t);
+  }, [st.until]);
+  const left = Math.max(0, st.until - Date.now());
+  if (!st.label && !left) return <div className="status" aria-live="polite" />;
+  const wait = left
+    ? st.backoff ? ` · NOAA asked us to slow down, retrying in ${Math.ceil(left / 1000)} s` : ` · next request in ${(left / 1000).toFixed(1)} s`
+    : '';
+  return <div className="status active" aria-live="polite"><span className="dot" />{st.label || 'Waiting'}{wait}</div>;
 }
