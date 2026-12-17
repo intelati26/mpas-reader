@@ -76,6 +76,11 @@ export function parseCatalog(model, domain, html) {
 // ---- polite request layer ----------------------------------------------
 const MIN_GAP_MS = 500;
 const MAX_RETRIES = 2;
+// Some models only publish every 6th hour (f000, f006, ...): up to 5 misses in a row are normal between real
+// frames, so 6 in a row after a found frame means the run has ended. With nothing found yet, f000 can be missing
+// and f006 present, so allow 7 (f000-f006).
+export const MAX_MISS_AFTER_FOUND = 6;
+export const MAX_MISS_AT_START = 7;
 let chain = Promise.resolve();
 let lastStart = 0;
 let pausedUntil = 0;
@@ -198,9 +203,10 @@ export async function probeHours(catalog, plot, onFound, signal) {
 }
 
 async function probeAll(catalog, plot, onFound, signal) {
-  let n = 0, found = 0;
+  let n = 0, found = 0, miss = 0;
   for (const h of plot.hours) {
     if (signal?.aborted) return;
+    if (miss >= (found ? MAX_MISS_AFTER_FOUND : MAX_MISS_AT_START)) return; // run has ended / nothing here
     setActivity(`Checking f${String(h).padStart(3, '0')} (${++n} of ${plot.hours.length}) · ${found} ready to view, keep browsing`);
     const url = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, h);
     let exists;
@@ -209,8 +215,8 @@ async function probeAll(catalog, plot, onFound, signal) {
     } catch {
       return; // aborted
     }
-    if (exists) { found++; onFound(h); }
-    else cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
+    if (exists) { found++; miss = 0; onFound(h); }
+    else { miss++; cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false }); }
   }
 }
 
@@ -278,6 +284,7 @@ export async function verifyRun(catalog, plot, { onAll, onFound, onMissing, getF
   }
   onAll(plot.hours);
   const todo = new Set(plot.hours.filter(h => h !== first));
+  const known = new Map([[first, true]]); // hour -> exists, for runs of misses
   const total = todo.size;
   try {
     while (todo.size && !signal?.aborted) {
@@ -287,7 +294,7 @@ export async function verifyRun(catalog, plot, { onAll, onFound, onMissing, getF
       for (const c of todo) {
         const u = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, c);
         const hit = cache.get(`img:${u}`);
-        if (hit && Date.now() - hit.at < hit.ttl) { todo.delete(c); if (!hit.value) onMissing(c); continue; }
+        if (hit && Date.now() - hit.at < hit.ttl) { todo.delete(c); known.set(c, !!hit.value); if (!hit.value) onMissing(c); continue; }
         if (h === null || Math.abs(c - focus) < Math.abs(h - focus)) h = c;
       }
       if (h === null) break;
@@ -300,7 +307,22 @@ export async function verifyRun(catalog, plot, { onAll, onFound, onMissing, getF
       } catch {
         return plot.hours.length; // aborted
       }
-      if (!exists) { cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false }); onMissing(h); }
+      known.set(h, !!exists);
+      if (!exists) {
+        cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
+        onMissing(h);
+        // 6 misses in a row (as listed) means the run ends here: stop checking, and drop, the hours after them.
+        const i = plot.hours.indexOf(h);
+        let end = i;
+        while (end + 1 < plot.hours.length && known.get(plot.hours[end + 1]) === false) end++;
+        let start = i;
+        while (start > 0 && known.get(plot.hours[start - 1]) === false) start--;
+        if (end - start + 1 >= MAX_MISS_AFTER_FOUND) {
+          for (const later of plot.hours.slice(end + 1)) {
+            if (todo.delete(later)) { known.set(later, false); onMissing(later); }
+          }
+        }
+      }
     }
   } finally {
     setActivity('');
