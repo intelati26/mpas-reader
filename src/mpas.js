@@ -190,12 +190,14 @@ export async function probeHours(catalog, plot, onFound, signal) {
 /**
  * The newest run on the catalog page can have no PNGs at all (NOAA's own viewer then says "could not display
  * images"). Walk back through the page's run list, newest first, and return the label of the first older run
- * that has a frame for this product. A few spread-out hours per run, one request at a time.
+ * that has a frame for this product. One frame per run, one request at a time.
  */
-export async function findRunWithFrames(catalog, plot, signal, maxRuns = 10) {
+export async function findRunWithFrames(catalog, plot, signal, maxRuns = 30) {
   const i = Math.max(0, catalog.runs.findIndex(r => r.run === catalog.run));
-  const probe = [3, 6, 12].filter(h => plot.hours.includes(h));
-  if (!probe.length) probe.push(...plot.hours.slice(0, 3));
+  // One frame per run keeps this to at most ~30 requests (the run list is hourly; the newest run with images
+  // can be a dozen runs back).
+  const probe = [3, 6, 1].filter(h => plot.hours.includes(h)).slice(0, 1);
+  if (!probe.length) probe.push(plot.hours[0]);
   for (const r of catalog.runs.slice(i + 1, i + 1 + maxRuns)) {
     for (const h of probe) {
       if (signal?.aborted) return null;
