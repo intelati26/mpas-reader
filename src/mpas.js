@@ -87,13 +87,24 @@ const sleep = (ms, signal) =>
     signal?.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')); });
   });
 
+/** Wait our turn (minimum gap, any back-off pause), then mark a request as started. */
+async function gate(signal) {
+  if (signal?.aborted) throw new Error('aborted');
+  const wait = Math.max(lastStart + MIN_GAP_MS, pausedUntil) - Date.now();
+  if (wait > 0) await sleep(wait, signal);
+  lastStart = Date.now();
+}
+
+function queue(run) {
+  const result = chain.then(run, run);
+  chain = result.catch(() => undefined);
+  return result;
+}
+
 function politeFetch(url, init = {}, signal) {
   const run = async () => {
     for (let attempt = 0; ; attempt++) {
-      if (signal?.aborted) throw new Error('aborted');
-      const wait = Math.max(lastStart + MIN_GAP_MS, pausedUntil) - Date.now();
-      if (wait > 0) await sleep(wait, signal);
-      lastStart = Date.now();
+      await gate(signal);
       const res = await rawFetch(url, { ...init, signal });
       if (res.status !== 429 && res.status < 500) return res;
       const retryAfter = Number(res.headers.get('retry-after'));
@@ -101,9 +112,24 @@ function politeFetch(url, init = {}, signal) {
       if (attempt >= MAX_RETRIES) return res;
     }
   };
-  const result = chain.then(run, run);
-  chain = result.catch(() => undefined);
-  return result;
+  return queue(run);
+}
+
+/** Does this PNG load? Same mechanism as showing it, so it works the same on every platform. */
+function politeImageExists(url, signal) {
+  return queue(async () => {
+    await gate(signal);
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const done = ok => { signal?.removeEventListener('abort', onAbort); img.onload = img.onerror = null; resolve(ok); };
+      // Abort rejects (never resolves false) so a cancelled check isn't cached as "missing".
+      const onAbort = () => { img.onload = img.onerror = null; img.src = ''; reject(new Error('aborted')); };
+      signal?.addEventListener('abort', onAbort);
+      img.onload = () => done(true);
+      img.onerror = () => done(false);
+      img.src = url;
+    });
+  });
 }
 
 const cache = new Map();
@@ -142,26 +168,21 @@ export const fetchCatalog = (model, domain = DEFAULT_DOMAIN, runLabel = null, si
   });
 
 /**
- * The catalog lists PNGs that were never written, so check with HEAD, one at a
- * time, reporting each hour as it is confirmed. Gives up after 3 failures in a row.
+ * The catalog lists PNGs that were never written (and the real ones are sparse, e.g. f008 and f018 but not
+ * f009), so try loading each frame, one at a time, reporting each hour as it is confirmed.
+ * The browser keeps what it loaded, so showing a found frame costs no second download.
  */
 export async function probeHours(catalog, plot, onFound, signal) {
-  let failures = 0;
   for (const h of plot.hours) {
-    if (signal?.aborted || failures >= 3) return;
+    if (signal?.aborted) return;
     const url = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, h);
+    let exists;
     try {
-      const exists = await cached(`img:${url}`, 10 * 60_000, async () => {
-        const res = await politeFetch(url, { method: 'HEAD' }, signal);
-        if (res.status >= 500 || res.status === 429) throw new Error(`HTTP ${res.status}`);
-        return res.ok;
-      });
-      failures = 0;
-      if (exists) onFound(h);
-      else cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
+      exists = await cached(`img:${url}`, 10 * 60_000, () => politeImageExists(url, signal));
     } catch {
-      if (signal?.aborted) return;
-      failures++;
+      return; // aborted
     }
+    if (exists) onFound(h);
+    else cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
   }
 }
