@@ -28,6 +28,23 @@ export const imageUrl = (model, run, domain, plot, hour) =>
   `${baseUrl()}for_web/${model}/${run}/${domain}/${plot}_f${String(hour).padStart(3, '0')}.png`;
 export const formatRun = run => `${run.slice(0, 4)}-${run.slice(4, 6)}-${run.slice(6, 8)} ${run.slice(8, 10)}Z`;
 
+/** Android only: hand the PNG to the system share sheet (which also covers "save to Files"). */
+export const canShare = capacitor;
+export async function shareImage(url, filename, text) {
+  const [{ Filesystem, Directory }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
+  setActivity('Preparing the image to share');
+  try {
+    // Native download (no browser CORS); the file goes to the app's cache, which the share sheet can read.
+    // Same polite queue as every other NOAA request, and a frame shared before is reused, not fetched again.
+    const have = await Filesystem.stat({ path: filename, directory: Directory.Cache }).then(() => true, () => false);
+    if (!have) await queue(async () => { await gate(); await Filesystem.downloadFile({ url, path: filename, directory: Directory.Cache }); });
+    const { uri } = await Filesystem.getUri({ path: filename, directory: Directory.Cache }); // file:// URI, which Share requires
+    await Share.share({ title: filename, text, files: [uri], dialogTitle: 'Share image' });
+  } finally {
+    setActivity('');
+  }
+}
+
 const decode = s => s.replace(/&amp;/g, '&').replace(/&#160;?/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Single-model entries only (the site also lists "A / B" comparison entries). */
@@ -54,6 +71,13 @@ export function parseRuns(html) {
   return out;
 }
 
+/** The page's "Domain" list: [['full', 'Full'], ['NW', 'NW'], ...]; empty if the page has none. */
+export function parseDomains(html) {
+  const select = html.match(/<select name="domain"[^>]*>([\s\S]*?)<\/select>/i);
+  if (!select) return [];
+  return [...select[1].matchAll(/<option value="([^"]+)"[^>]*>([^<]*)<\/option>/gi)].map(m => [m[1], decode(m[2])]);
+}
+
 export function parseCatalog(model, domain, html) {
   const run = html.match(/runtime=(\d{10})/i)?.[1] ?? html.match(/runTime=(\d{10})/i)?.[1];
   if (!run) throw new Error('This model has no current run or no plots for this domain');
@@ -70,15 +94,29 @@ export function parseCatalog(model, domain, html) {
     }
     if (name && hours.size) plots.push({ name, label: decode(label[1]), hours: [...hours].sort((a, b) => a - b) });
   }
-  return { model, domain, run, plots, runs: parseRuns(html) };
+  return { model, domain, run, plots, runs: parseRuns(html), domains: parseDomains(html) };
 }
 
 // ---- polite request layer ----------------------------------------------
-const MIN_GAP_MS = 750;
+const MIN_GAP_MS = 500;
 const MAX_RETRIES = 2;
+// Some models only publish every 6th hour (f000, f006, ...): up to 5 misses in a row are normal between real
+// frames, so 6 in a row after a found frame means the run has ended. With nothing found yet, f000 can be missing
+// and f006 present, so allow 7 (f000-f006).
+export const MAX_MISS_AFTER_FOUND = 6;
+export const MAX_MISS_AT_START = 7;
 let chain = Promise.resolve();
 let lastStart = 0;
 let pausedUntil = 0;
+
+// ---- user-visible status: what we're asking NOAA for, and how long until the next request ----------
+let status = { label: '', until: 0, backoff: false };
+const listeners = new Set();
+const emit = patch => { status = { ...status, ...patch }; listeners.forEach(f => f()); };
+export const subscribeStatus = f => { listeners.add(f); return () => listeners.delete(f); };
+export const getStatus = () => status;
+/** Describe the current activity ('' = idle). */
+export const setActivity = label => { if (status.label !== label) emit({ label }); };
 
 const sleep = (ms, signal) =>
   new Promise((resolve, reject) => {
@@ -91,7 +129,10 @@ const sleep = (ms, signal) =>
 async function gate(signal) {
   if (signal?.aborted) throw new Error('aborted');
   const wait = Math.max(lastStart + MIN_GAP_MS, pausedUntil) - Date.now();
-  if (wait > 0) await sleep(wait, signal);
+  if (wait > 0) {
+    emit({ until: Date.now() + wait, backoff: pausedUntil > lastStart + MIN_GAP_MS });
+    try { await sleep(wait, signal); } finally { emit({ until: 0, backoff: false }); }
+  }
   lastStart = Date.now();
 }
 
@@ -161,11 +202,34 @@ export const fetchModels = () =>
   cached('models', 60 * 60_000, async () => parseModels(await getText(`${baseUrl()}Welcome.cgi`)));
 
 /** `runLabel` is a label from the run list (e.g. '16 Dec 2026 - 02Z'); omit for the latest run. */
-export const fetchCatalog = (model, domain = DEFAULT_DOMAIN, runLabel = null, signal) =>
+export const fetchCatalog = (model, domain = DEFAULT_DOMAIN, runLabel = null, signal, activity = 'Loading the product list from NOAA') =>
   cached(`cat:${model}:${domain}:${runLabel}`, 10 * 60_000, async () => {
+    setActivity(activity);
     const q = `dsKey=${encodeURIComponent(model)}&domain=${encodeURIComponent(domain)}` + (runLabel ? `&run_time=${encodeURIComponent(runLabel)}` : '');
-    return parseCatalog(model, domain, await getText(`${baseUrl()}Welcome.cgi?${q}`, signal));
+    try {
+      return parseCatalog(model, domain, await getText(`${baseUrl()}Welcome.cgi?${q}`, signal));
+    } finally {
+      setActivity('');
+    }
   });
+
+/**
+ * Newest advertised run of every model, one catalog page each (the same polite queue and 10-minute cache the
+ * reader uses, so re-checking costs nothing). Reports each model as it arrives: run 'YYYYMMDDHH', or null when
+ * the model has no current run. This is what NOAA advertises; the frames themselves are checked on opening.
+ */
+export async function fetchLatestRuns(models, domain, onResult, signal) {
+  for (let i = 0; i < models.length; i++) {
+    if (signal?.aborted) return;
+    try {
+      const c = await fetchCatalog(models[i].key, domain, null, signal, `Checking newest run (${i + 1} of ${models.length}): ${models[i].label}`);
+      onResult(models[i].key, c.run);
+    } catch (e) {
+      if (signal?.aborted) return;
+      onResult(models[i].key, null);
+    }
+  }
+}
 
 /**
  * The catalog lists PNGs that were never written (and the real ones are sparse, e.g. f008 and f018 but not
@@ -173,8 +237,19 @@ export const fetchCatalog = (model, domain = DEFAULT_DOMAIN, runLabel = null, si
  * The browser keeps what it loaded, so showing a found frame costs no second download.
  */
 export async function probeHours(catalog, plot, onFound, signal) {
+  try {
+    await probeAll(catalog, plot, onFound, signal);
+  } finally {
+    setActivity('');
+  }
+}
+
+async function probeAll(catalog, plot, onFound, signal) {
+  let n = 0, found = 0, miss = 0;
   for (const h of plot.hours) {
     if (signal?.aborted) return;
+    if (miss >= (found ? MAX_MISS_AFTER_FOUND : MAX_MISS_AT_START)) return; // run has ended / nothing here
+    setActivity(`Checking f${String(h).padStart(3, '0')} (${++n} of ${plot.hours.length}) · ${found} ready to view, keep browsing`);
     const url = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, h);
     let exists;
     try {
@@ -182,23 +257,30 @@ export async function probeHours(catalog, plot, onFound, signal) {
     } catch {
       return; // aborted
     }
-    if (exists) onFound(h);
-    else cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
+    if (exists) { found++; miss = 0; onFound(h); }
+    else { miss++; cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false }); }
   }
 }
 
 /**
  * The newest run on the catalog page can have no PNGs at all (NOAA's own viewer then says "could not display
  * images"). Walk back through the page's run list, newest first, and return the label of the first older run
- * that has a frame for this product. A few spread-out hours per run, one request at a time.
+ * that has a frame for this product. One frame per run, one request at a time.
  */
-export async function findRunWithFrames(catalog, plot, signal, maxRuns = 10) {
+export async function findRunWithFrames(catalog, plot, signal, maxRuns = 30) {
   const i = Math.max(0, catalog.runs.findIndex(r => r.run === catalog.run));
-  const probe = [3, 6, 12].filter(h => plot.hours.includes(h));
-  if (!probe.length) probe.push(...plot.hours.slice(0, 3));
-  for (const r of catalog.runs.slice(i + 1, i + 1 + maxRuns)) {
+  // One frame per run keeps this to at most ~30 requests (the run list is hourly; the newest run with images
+  // can be a dozen runs back).
+  const probe = [3, 6, 1].filter(h => plot.hours.includes(h)).slice(0, 1);
+  if (!probe.length) probe.push(plot.hours[0]);
+  const older = catalog.runs.slice(i + 1, i + 1 + maxRuns);
+  let k = 0;
+  try {
+  for (const r of older) {
+    k++;
     for (const h of probe) {
       if (signal?.aborted) return null;
+      setActivity(`Newest run has no images: trying ${r.label} (${k} of ${older.length})`);
       const url = imageUrl(catalog.model, r.run, catalog.domain, plot.name, h);
       try {
         if (await cached(`img:${url}`, 10 * 60_000, () => politeImageExists(url, signal))) return r.label;
@@ -209,4 +291,83 @@ export async function findRunWithFrames(catalog, plot, signal, maxRuns = 10) {
     }
   }
   return null;
+  } finally {
+    setActivity('');
+  }
+}
+
+/** The displayed <img> already knows whether its frame exists: record that so no request is repeated. */
+export function noteImage(model, run, domain, plotName, hour, ok) {
+  const url = imageUrl(model, run, domain, plotName, hour);
+  cache.set(`img:${url}`, { at: Date.now(), ttl: ok ? 10 * 60_000 : 3 * 60_000, value: ok });
+}
+
+/**
+ * Check the FIRST hour only. If it exists, assume the run is real: report every advertised hour at once
+ * (`onAll`), then verify the rest in the background, nearest to what the user is looking at first
+ * (`getFocus()`), reporting gaps via `onMissing`. If the first hour is missing, fall back to the full
+ * one-by-one check (`onFound` per hour). Returns the number of frames believed to exist.
+ */
+export async function verifyRun(catalog, plot, { onAll, onFound, onMissing, getFocus, signal }) {
+  const first = plot.hours[0];
+  const url0 = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, first);
+  setActivity(`Checking the first frame (f${String(first).padStart(3, '0')})`);
+  let ok;
+  try {
+    ok = await cached(`img:${url0}`, 10 * 60_000, () => politeImageExists(url0, signal));
+  } catch {
+    setActivity('');
+    return 0; // aborted
+  }
+  if (!ok) {
+    cache.set(`img:${url0}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
+    await probeHours(catalog, plot, onFound, signal);
+    return -1; // caller decides (it re-probed everything; it counts via onFound)
+  }
+  onAll(plot.hours);
+  const todo = new Set(plot.hours.filter(h => h !== first));
+  const known = new Map([[first, true]]); // hour -> exists, for runs of misses
+  const total = todo.size;
+  try {
+    while (todo.size && !signal?.aborted) {
+      // Frames the user is already looking at are verified by the <img> itself (noteImage): skip those.
+      const focus = getFocus?.() ?? first;
+      let h = null;
+      for (const c of todo) {
+        const u = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, c);
+        const hit = cache.get(`img:${u}`);
+        if (hit && Date.now() - hit.at < hit.ttl) { todo.delete(c); known.set(c, !!hit.value); if (!hit.value) onMissing(c); continue; }
+        if (h === null || Math.abs(c - focus) < Math.abs(h - focus)) h = c;
+      }
+      if (h === null) break;
+      todo.delete(h);
+      setActivity(`Verifying frames in the background (${total - todo.size} of ${total}) · browse freely`);
+      const url = imageUrl(catalog.model, catalog.run, catalog.domain, plot.name, h);
+      let exists;
+      try {
+        exists = await cached(`img:${url}`, 10 * 60_000, () => politeImageExists(url, signal));
+      } catch {
+        return plot.hours.length; // aborted
+      }
+      known.set(h, !!exists);
+      if (!exists) {
+        cache.set(`img:${url}`, { at: Date.now(), ttl: 3 * 60_000, value: false });
+        onMissing(h);
+        // 6 misses in a row (as listed) means the run ends here: stop checking, and drop, the hours after them.
+        const i = plot.hours.indexOf(h);
+        let end = i;
+        while (end + 1 < plot.hours.length && known.get(plot.hours[end + 1]) === false) end++;
+        let start = i;
+        while (start > 0 && known.get(plot.hours[start - 1]) === false) start--;
+        if (end - start + 1 >= MAX_MISS_AFTER_FOUND) {
+          for (const later of plot.hours.slice(end + 1)) {
+            if (todo.delete(later)) { known.set(later, false); onMissing(later); }
+          }
+        }
+      }
+    }
+  } finally {
+    setActivity('');
+  }
+  return plot.hours.length;
 }

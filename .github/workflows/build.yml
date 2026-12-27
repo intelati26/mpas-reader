@@ -26,7 +26,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install Linux system dependencies
@@ -97,13 +97,13 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 27
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -114,7 +114,9 @@ jobs:
 
       - name: Assemble debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        # One retry with --refresh-dependencies: a restored Gradle cache can be stale or partial
+        # ("Could not find kotlin-stdlib..." for artifacts that are on Maven Central).
+        run: ./gradlew assembleDebug --no-daemon || ./gradlew assembleDebug --no-daemon --refresh-dependencies
 
       - name: Rename APK
         run: |
@@ -130,7 +132,8 @@ jobs:
   release:
     name: Publish "latest" release
     needs: [desktop, android]
-    if: github.event_name != 'pull_request'
+    # The APK is the priority: publish it even when a desktop build fails.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
