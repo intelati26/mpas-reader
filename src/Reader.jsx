@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './style.css';
 import {
-  DEFAULT_DOMAIN, DEFAULT_MODEL, DOMAINS, fetchCatalog, fetchModels, formatRun, imageUrl, probeHours,
+  DEFAULT_DOMAIN, DEFAULT_MODEL, DOMAINS, fetchCatalog, fetchModels, findRunWithFrames, formatRun, imageUrl, probeHours,
 } from './mpas.js';
 import { BUCKETS, bucketOf, favKey } from './buckets.js';
 
@@ -61,7 +61,14 @@ export default function Reader() {
     setProbing(true);
     const ctl = new AbortController();
     const t = setTimeout(() => {
-      probeHours(catalog, plot, h => setHours(prev => [...prev, h].sort((a, b) => a - b)), ctl.signal)
+      let found = 0;
+      probeHours(catalog, plot, h => { found++; setHours(prev => [...prev, h].sort((a, b) => a - b)); }, ctl.signal)
+        .then(async () => {
+          // Newest run has no images at all: switch to the newest older run that does (only when on "latest").
+          if (found || ctl.signal.aborted || runLabel) return;
+          const label = await findRunWithFrames(catalog, plot, ctl.signal);
+          if (label && !ctl.signal.aborted) setRunLabel(label);
+        })
         .finally(() => { if (!ctl.signal.aborted) setProbing(false); });
     }, 600);
     return () => { clearTimeout(t); ctl.abort(); };
